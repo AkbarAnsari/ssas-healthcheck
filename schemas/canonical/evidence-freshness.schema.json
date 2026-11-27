@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/canonical/evidence-freshness.schema.json",
+  "title": "Evidence freshness assessment",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "Status", "EvaluatedAtUtc", "MaximumAgeMinutes", "MaximumClockSkewMinutes", "Artifacts"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "Status": { "enum": ["Current", "Stale", "ClockSkew", "Invalid", "Unknown", "NotApplicable"] },
+    "EvaluatedAtUtc": { "type": "string", "format": "date-time" },
+    "MaximumAgeMinutes": { "type": "number", "exclusiveMinimum": 0 },
+    "MaximumClockSkewMinutes": { "type": "number", "minimum": 0 },
+    "Artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["EvidenceId", "RelativePath", "ServerId", "ManifestStatus", "TimestampStatus", "FreshnessStatus", "CollectedAtUtc", "AgeMinutes"],
+        "properties": {
+          "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
+          "RelativePath": { "type": "string", "minLength": 1 },
+          "ServerId": { "type": ["string", "null"] },
+          "ManifestStatus": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded", "NotCollected"] },
+          "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected", "LegacyUnknown"] },
+          "FreshnessStatus": { "enum": ["Current", "Stale", "ClockSkew", "Invalid", "Unknown", "NotApplicable"] },
+          "CollectedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+          "AgeMinutes": { "type": ["number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

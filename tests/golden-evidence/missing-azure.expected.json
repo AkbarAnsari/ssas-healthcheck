@@ -1,0 +1,8 @@
+{
+  "RunId": "synthetic-pilot-001",
+  "Completeness": "Incomplete",
+  "AzureServerId": "SYN-AZURE-01",
+  "AzureTriageStatus": "Incomplete",
+  "AzureScore": null,
+  "MissingKind": "azure"
+}

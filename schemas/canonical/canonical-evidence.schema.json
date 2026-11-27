@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/canonical/canonical-evidence.schema.json",
+  "title": "CanonicalEvidence",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "Evidence"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "Evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["EvidenceId", "RunId", "Kind", "RelativePath", "SourceSha256", "Status", "ParseStatus"],
+        "properties": {
+          "EvidenceId": { "type": "string", "minLength": 1 },
+          "RunId": { "type": "string", "minLength": 1 },
+          "ServerId": { "type": ["string", "null"] },
+          "Kind": { "type": "string", "minLength": 1 },
+          "RelativePath": { "type": "string", "minLength": 1 },
+          "SourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "CollectedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+          "FileLastWriteTimeUtc": { "type": ["string", "null"], "format": "date-time" },
+          "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"] },
+          "TimestampSourceField": { "type": ["string", "null"] },
+          "Status": { "type": "string" },
+          "ParseStatus": { "enum": ["Parsed", "MetadataOnly"] }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}

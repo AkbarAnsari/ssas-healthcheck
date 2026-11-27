@@ -1,0 +1,8 @@
+{
+  "QueryLibraryVersion": "1.0.0",
+  "Queries": [
+    { "QueryId": "jobs", "Required": true },
+    { "QueryId": "schedules", "Required": false },
+    { "QueryId": "latest-history", "Required": false }
+  ]
+}

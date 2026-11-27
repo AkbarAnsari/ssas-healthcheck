@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/canonical/completeness.schema.json",
+  "title": "EvidenceCompleteness",
+  "type": "object",
+  "required": ["CompletenessSchemaVersion", "RunId", "Status", "ManifestVerified", "Servers"],
+  "properties": {
+    "CompletenessSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string" },
+    "Status": { "enum": ["Complete", "Incomplete"] },
+    "ManifestVerified": { "type": "boolean" },
+    "Servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "Status", "MissingKinds", "EvidenceIds"],
+        "properties": {
+          "ServerId": { "type": "string" },
+          "Status": { "enum": ["Complete", "Incomplete"] },
+          "MissingKinds": { "type": "array", "items": { "type": "string" } },
+          "ExcludedKinds": { "type": "array", "items": { "type": "string" } },
+          "EvidenceIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

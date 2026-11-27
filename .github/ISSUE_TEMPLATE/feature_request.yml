@@ -1,0 +1,19 @@
+name: Feature request
+description: Propose a scoped capability or collector.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and evidence need
+      description: Explain the read-only evidence or workflow gap.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and permissions
+      description: Identify approvals, permissions, and privacy considerations.
+    validations:
+      required: true

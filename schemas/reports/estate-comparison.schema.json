@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/reports/estate-comparison.schema.json",
+  "title": "Descriptive estate comparison",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "RunId", "Scope", "ServerCount", "Profiles", "MetricSummaries"],
+  "properties": {
+    "ReportSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "Scope": { "const": "DescriptiveOnly" },
+    "ServerCount": { "type": "integer", "minimum": 2 },
+    "Profiles": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "InstanceId", "Platform", "CompletenessStatus", "MissingKinds", "TriageStatus", "Score", "EvidenceCount", "EvidenceIds", "HostMetrics", "ModelInventoryStatus", "ModelMetrics"],
+        "properties": {
+          "ServerId": { "type": "string", "minLength": 1 },
+          "InstanceId": { "type": "string", "minLength": 1 },
+          "Platform": { "enum": ["OnPremises", "AzureVM"] },
+          "CompletenessStatus": { "enum": ["Complete", "Incomplete"] },
+          "MissingKinds": { "type": "array", "items": { "type": "string" } },
+          "TriageStatus": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
+          "Score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+          "EvidenceCount": { "type": "integer", "minimum": 0 },
+          "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "HostMetrics": {
+            "type": "object",
+            "required": ["OsName", "OsVersion", "OsBuild", "LogicalProcessorCount", "MemoryBytes"],
+            "properties": {
+              "OsName": { "type": ["string", "null"] },
+              "OsVersion": { "type": ["string", "null"] },
+              "OsBuild": { "type": ["string", "null"] },
+              "LogicalProcessorCount": { "type": ["integer", "null"], "minimum": 1 },
+              "MemoryBytes": { "type": ["integer", "null"], "minimum": 0 }
+            },
+            "additionalProperties": false
+          },
+          "ModelInventoryStatus": { "enum": ["Available", "Partial", "Unknown"] },
+          "ModelMetrics": {
+            "type": "object",
+            "required": ["ModelCount", "TableCount", "MeasureCount", "PartitionCount", "RelationshipCount"],
+            "properties": {
+              "ModelCount": { "type": ["integer", "null"], "minimum": 0 },
+              "TableCount": { "type": ["integer", "null"], "minimum": 0 },
+              "MeasureCount": { "type": ["integer", "null"], "minimum": 0 },
+              "PartitionCount": { "type": ["integer", "null"], "minimum": 0 },
+              "RelationshipCount": { "type": ["integer", "null"], "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "MetricSummaries": {
+      "type": "array",
+      "minItems": 7,
+      "items": {
+        "type": "object",
+        "required": ["Metric", "Unit", "ObservedCount", "MissingCount", "Minimum", "Median", "Maximum"],
+        "properties": {
+          "Metric": { "enum": ["LogicalProcessorCount", "MemoryBytes", "ModelCount", "TableCount", "MeasureCount", "PartitionCount", "RelationshipCount"] },
+          "Unit": { "enum": ["cores", "bytes", "count"] },
+          "ObservedCount": { "type": "integer", "minimum": 0 },
+          "MissingCount": { "type": "integer", "minimum": 0 },
+          "Minimum": { "type": ["number", "null"] },
+          "Median": { "type": ["number", "null"] },
+          "Maximum": { "type": ["number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

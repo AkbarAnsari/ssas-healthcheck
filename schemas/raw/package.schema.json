@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/package.schema.json",
+  "title": "EvidencePackage",
+  "type": "object",
+  "required": ["PackageSchemaVersion", "PackageVersion", "RunId", "CollectionMode", "ManifestSha256"],
+  "properties": {
+    "PackageSchemaVersion": { "const": "1.0.0" },
+    "PackageVersion": { "type": "string", "minLength": 1 },
+    "RunId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "ManifestSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "CreatedAtUtc": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": true
+}

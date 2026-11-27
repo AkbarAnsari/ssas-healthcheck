@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/xevent-evidence.schema.json",
+  "title": "Metadata-only XEvents capture",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "Engine",
+    "PayloadPolicy",
+    "CaptureId",
+    "CollectorName",
+    "StartedAtUtc",
+    "EndedAtUtc",
+    "RequestedDurationSeconds",
+    "Status",
+    "EventCount",
+    "RejectedEventCount",
+    "Truncated",
+    "BufferDroppedEventCount",
+    "BufferTruncated",
+    "Events"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "Engine": { "enum": ["SSAS", "SqlServer"] },
+    "PayloadPolicy": { "const": "MetadataOnly" },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "CollectorName": {
+      "enum": [
+        "Get-ABFRLSSASXEventEvidence",
+        "Get-ABFRLSqlServerXEventEvidence"
+      ]
+    },
+    "StartedAtUtc": { "type": "string", "format": "date-time" },
+    "EndedAtUtc": { "type": "string", "format": "date-time" },
+    "RequestedDurationSeconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+    "Status": { "enum": ["Succeeded", "Partial"] },
+    "EventCount": { "type": "integer", "minimum": 0, "maximum": 2500 },
+    "RejectedEventCount": { "type": "integer", "minimum": 0 },
+    "Truncated": { "type": "boolean" },
+    "BufferDroppedEventCount": { "type": ["integer", "null"], "minimum": 0 },
+    "BufferTruncated": { "type": ["boolean", "null"] },
+    "Events": {
+      "type": "array",
+      "maxItems": 2500
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "Engine": { "const": "SSAS" } } },
+      "then": {
+        "properties": {
+          "CollectorName": { "const": "Get-ABFRLSSASXEventEvidence" },
+          "Events": {
+            "items": {
+              "type": "object",
+              "required": ["EventName", "EventTimeUtc"],
+              "properties": {
+                "EventName": { "const": "AuditServerStartsAndStops" },
+                "EventTimeUtc": { "type": "string", "format": "date-time" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "Engine": { "const": "SqlServer" } } },
+      "then": {
+        "properties": {
+          "CollectorName": { "const": "Get-ABFRLSqlServerXEventEvidence" },
+          "Events": {
+            "items": {
+              "type": "object",
+              "required": [
+                "EventName",
+                "EventTimeUtc",
+                "WaitType",
+                "DurationMs",
+                "SignalDurationMs",
+                "Opcode"
+              ],
+              "properties": {
+                "EventName": { "const": "wait_info" },
+                "EventTimeUtc": { "type": "string", "format": "date-time" },
+                "WaitType": { "type": "string", "pattern": "^[A-Za-z0-9_]{1,128}$" },
+                "DurationMs": { "type": "integer", "minimum": 0 },
+                "SignalDurationMs": { "type": "integer", "minimum": 0 },
+                "Opcode": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "additionalProperties": false
+}

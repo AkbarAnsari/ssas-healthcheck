@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/assessment-log.schema.json",
+  "title": "Assessment JSONL record",
+  "type": "object",
+  "required": ["SchemaVersion", "TimestampUtc", "RunId", "Event", "Status"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "TimestampUtc": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "Event": { "enum": ["BaselineStarted", "BaselineCompleted", "BaselineFailed"] },
+    "Status": { "enum": ["Started", "Succeeded", "Partial", "Failed"] }
+  },
+  "allOf": [
+    { "if": { "properties": { "Event": { "const": "BaselineStarted" } } }, "then": { "properties": { "Status": { "const": "Started" } } } },
+    { "if": { "properties": { "Event": { "const": "BaselineCompleted" } } }, "then": { "properties": { "Status": { "enum": ["Succeeded", "Partial"] } } } },
+    { "if": { "properties": { "Event": { "const": "BaselineFailed" } } }, "then": { "properties": { "Status": { "const": "Failed" } } } }
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible toolkit defect without sharing customer evidence.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Do not attach credentials, customer evidence, server names, query text, or other sensitive information."
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the issue using synthetic or redacted examples.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Steps, expected behavior, and actual behavior.
+    validations:
+      required: true
+  - type: input
+    id: powershell
+    attributes:
+      label: PowerShell version
+      placeholder: 7.2+
+    validations:
+      required: true

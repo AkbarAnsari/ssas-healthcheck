@@ -1,0 +1,7 @@
+out/
+dist/
+.vscode/
+samples/synthetic-only/EvidencePack/
+*.tmp
+*.log
+testResults.xml

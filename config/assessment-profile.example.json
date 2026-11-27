@@ -1,0 +1,12 @@
+{
+  "ProfileVersion": "1.0.0",
+  "Description": "Baseline evidence completeness profile. All live collection requires separate approval and implemented collectors.",
+  "RequiredEvidenceKinds": [
+    "ssas/dmv",
+    "ssas/model",
+    "host"
+  ],
+  "AzureRequiredEvidenceKinds": [
+    "azure"
+  ]
+}

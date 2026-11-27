@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/manifest/evidence-manifest.schema.json",
+  "title": "EvidenceManifest",
+  "type": "object",
+  "required": ["ManifestVersion", "RunId", "ArtifactCount", "Artifacts"],
+  "properties": {
+    "ManifestVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "ManifestCreatedAtUtc": { "type": "string", "format": "date-time" },
+    "ArtifactCount": { "type": "integer", "minimum": 0 },
+    "Artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["EvidenceId", "RelativePath", "RunId", "Sha256", "SizeBytes", "Status", "Kind"],
+        "properties": {
+          "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
+          "RelativePath": { "type": "string", "minLength": 1 },
+          "RunId": { "type": "string", "minLength": 1 },
+          "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "SizeBytes": { "type": "integer", "minimum": 0 },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded", "NotCollected"] },
+          "Kind": { "type": "string", "minLength": 1 },
+          "CollectedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+          "FileLastWriteTimeUtc": { "type": "string", "format": "date-time" },
+          "OriginalTimestamp": { "type": ["string", "null"] },
+          "OriginalTimeZone": { "type": ["string", "null"] },
+          "OriginalUtcOffset": { "type": ["string", "null"], "pattern": "^[+-]\\d{2}:\\d{2}$" },
+          "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"] },
+          "TimestampSourceField": { "type": ["string", "null"] },
+          "ExclusionReason": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": true,
+        "allOf": [
+          {
+            "if": { "properties": { "Status": { "const": "Excluded" } } },
+            "then": { "required": ["ExclusionReason"] }
+          },
+          {
+            "if": { "properties": { "TimestampStatus": { "const": "DeclaredValid" } } },
+            "then": { "required": ["CollectedAtUtc", "OriginalTimestamp", "OriginalUtcOffset", "TimestampSourceField"] }
+          }
+        ]
+      }
+    }
+  },
+  "additionalProperties": true
+}

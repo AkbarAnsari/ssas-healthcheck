@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/sql-agent-query-catalog.schema.json",
+  "title": "SQL Agent query catalog",
+  "type": "object",
+  "required": ["QueryLibraryVersion", "Queries"],
+  "properties": {
+    "QueryLibraryVersion": { "const": "1.0.0" },
+    "Queries": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["QueryId", "Required"],
+        "properties": {
+          "QueryId": { "enum": ["jobs", "schedules", "latest-history"] },
+          "Required": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

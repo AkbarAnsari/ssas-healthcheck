@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned development modules
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
+          Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -SkipPublisherCheck
+      - name: Validate module import and syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module ./src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1 -Force
+          $null = Get-Command -Module ABFRL.SSAS.HealthCheck
+          Get-ChildItem ./src,./tests,./tools -Filter *.ps1 -Recurse | ForEach-Object {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count) { throw "$($_.FullName): $($parseErrors.Message -join '; ')" }
+          }
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force
+          $findings = Invoke-ScriptAnalyzer -Path ./src -Recurse -Severity Error,Warning
+          $findings | Format-Table -AutoSize
+          if ($findings) { throw 'PSScriptAnalyzer reported findings.' }
+      - name: Pester
+        shell: pwsh
+        run: |
+          Import-Module Pester -RequiredVersion 5.7.1 -Force
+          Invoke-Pester ./tests -CI -Output Detailed
+      - name: Schema and sample-data checks
+        shell: pwsh
+        run: |
+          ./tools/Test-Dependencies.ps1
+          ./tools/Test-Contracts.ps1
+      - name: Scan repository for sensitive data
+        shell: pwsh
+        run: ./tools/Test-SensitiveData.ps1
+      - name: Generate synthetic assessment reports
+        shell: pwsh
+        run: |
+          ./tools/New-SyntheticEvidence.ps1 -OutputRoot ./out/EvidencePack
+          Import-Module ./src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1 -Force
+          $result = Invoke-ABFRLBaseline -PackageRoot ./out/EvidencePack -RulesPath ./config/rules/baseline.json
+          if ($result.Status -ne 'Succeeded') { throw "Synthetic baseline returned $($result.Status)" }
+          if (-not (Test-Path ./out/EvidencePack/reports/assessment-review.html)) { throw 'HTML report missing.' }

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/azure-monitor-metrics.schema.json",
+  "title": "Azure Monitor VM metrics evidence",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "CaptureId",
+    "EvidenceKind",
+    "ResourceId",
+    "CapturedAtUtc",
+    "WindowStartUtc",
+    "WindowEndUtc",
+    "Interval",
+    "Status",
+    "Metrics",
+    "Failures"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "EvidenceKind": { "const": "azure" },
+    "ResourceId": {
+      "type": "string",
+      "pattern": "^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9._()\\-]{1,90}/providers/Microsoft\\.Compute/virtualMachines/[A-Za-z0-9._-]{1,64}$"
+    },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "WindowStartUtc": { "type": "string", "format": "date-time" },
+    "WindowEndUtc": { "type": "string", "format": "date-time" },
+    "Interval": { "const": "PT5M" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Metrics": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "required": ["MetricName", "Aggregation", "Unit", "Status", "Samples"],
+        "properties": {
+          "MetricName": {
+            "enum": [
+              "Percentage CPU",
+              "Network In Total",
+              "Network Out Total",
+              "Disk Read Bytes",
+              "Disk Write Bytes",
+              "Disk Read Operations/Sec",
+              "Disk Write Operations/Sec"
+            ]
+          },
+          "Aggregation": { "enum": ["Average", "Total"] },
+          "Unit": { "type": ["string", "null"], "maxLength": 64 },
+          "Status": { "enum": ["Succeeded", "Partial", "NotAvailable", "Failed"] },
+          "Samples": {
+            "type": "array",
+            "maxItems": 4624,
+            "items": {
+              "type": "object",
+              "required": ["SeriesIndex", "TimestampUtc", "Value"],
+              "properties": {
+                "SeriesIndex": { "type": "integer", "minimum": 0, "maximum": 15 },
+                "TimestampUtc": { "type": "string", "format": "date-time" },
+                "Value": { "type": ["number", "null"], "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Failures": {
+      "type": "array",
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "required": ["MetricName", "ErrorCode"],
+        "properties": {
+          "MetricName": {
+            "enum": [
+              "Percentage CPU",
+              "Network In Total",
+              "Network Out Total",
+              "Disk Read Bytes",
+              "Disk Write Bytes",
+              "Disk Read Operations/Sec",
+              "Disk Write Operations/Sec"
+            ]
+          },
+          "ErrorCode": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

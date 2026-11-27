@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "runtime": {
+    "powershell": {
+      "minimumVersion": "7.2",
+      "maximumTestedVersion": "7.7"
+    }
+  },
+  "assessmentDependencies": [],
+  "developmentDependencies": [
+    {
+      "name": "Pester",
+      "version": "5.7.1",
+      "purpose": "Unit, contract, and synthetic integration tests"
+    },
+    {
+      "name": "PSScriptAnalyzer",
+      "version": "1.24.0",
+      "purpose": "PowerShell static analysis"
+    }
+  ],
+  "adaptedMicrosoftAssets": []
+}

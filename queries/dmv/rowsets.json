@@ -1,0 +1,24 @@
+{
+  "QueryLibraryVersion": "1.0.0",
+  "DiscoveryQuery": "DISCOVER_SCHEMA_ROWSETS",
+  "Rowsets": [
+    { "Rowset": "DBSCHEMA_CATALOGS", "Required": true },
+    { "Rowset": "DISCOVER_PROPERTIES", "Required": true },
+    { "Rowset": "DISCOVER_SESSIONS", "Required": false },
+    { "Rowset": "DISCOVER_CONNECTIONS", "Required": false },
+    { "Rowset": "DISCOVER_COMMANDS", "Required": false },
+    { "Rowset": "DISCOVER_JOBS", "Required": false },
+    { "Rowset": "DISCOVER_LOCKS", "Required": false },
+    { "Rowset": "DISCOVER_TRANSACTIONS", "Required": false },
+    { "Rowset": "DISCOVER_OBJECT_MEMORY_USAGE", "Required": false },
+    { "Rowset": "DISCOVER_MEMORYGRANT", "Required": false },
+    { "Rowset": "TMSCHEMA_MODEL", "Required": false },
+    { "Rowset": "TMSCHEMA_TABLES", "Required": false },
+    { "Rowset": "TMSCHEMA_COLUMNS", "Required": false },
+    { "Rowset": "TMSCHEMA_MEASURES", "Required": false },
+    { "Rowset": "TMSCHEMA_PARTITIONS", "Required": false },
+    { "Rowset": "TMSCHEMA_RELATIONSHIPS", "Required": false },
+    { "Rowset": "TMSCHEMA_DATA_SOURCES", "Required": false },
+    { "Rowset": "DISCOVER_CALC_DEPENDENCY", "Required": false }
+  ]
+}

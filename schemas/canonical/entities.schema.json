@@ -1,0 +1,268 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/canonical/entities.schema.json",
+  "title": "Canonical entity schema catalog",
+  "$defs": {
+    "EntityBase": {
+      "type": "object",
+      "required": ["EvidenceIds"],
+      "properties": {
+        "EvidenceIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "\\S" } },
+        "ServerId": { "type": "string", "pattern": "\\S" },
+        "InstanceId": { "type": "string", "pattern": "\\S" },
+        "RunId": { "type": "string", "pattern": "\\S" },
+        "VolumeId": { "type": "string", "pattern": "\\S" },
+        "ModelId": { "type": "string", "pattern": "\\S" },
+        "TableId": { "type": "string", "pattern": "\\S" },
+        "PartitionId": { "type": "string", "pattern": "\\S" },
+        "RelationshipId": { "type": "string", "pattern": "\\S" },
+        "MeasureId": { "type": "string", "pattern": "\\S" },
+        "ProcessingId": { "type": "string", "pattern": "\\S" },
+        "SampleId": { "type": "string", "pattern": "\\S" },
+        "SnapshotId": { "type": "string", "pattern": "\\S" },
+        "ResourceId": { "type": "string", "pattern": "\\S" },
+        "MetricSampleId": { "type": "string", "pattern": "\\S" },
+        "EventId": { "type": "string", "pattern": "\\S" },
+        "TimelineEventId": { "type": "string", "pattern": "\\S" },
+        "CaptureId": { "type": "string", "pattern": "\\S" },
+        "RuleResultId": { "type": "string", "pattern": "\\S" },
+        "RuleId": { "type": "string", "pattern": "\\S" },
+        "TriageId": { "type": "string", "pattern": "\\S" },
+        "FindingId": { "type": "string", "pattern": "\\S" },
+        "RecommendationId": { "type": "string", "pattern": "\\S" },
+        "Attributes": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "ServerInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "InstanceId", "Platform", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string", "minLength": 1 },
+        "InstanceId": { "type": "string", "minLength": 1 },
+        "Platform": { "enum": ["OnPremises", "AzureVM"] }
+      }
+    },
+    "CollectionRun": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["RunId", "StartedAtUtc", "Status", "EvidenceIds"],
+      "properties": {
+        "RunId": { "type": "string", "minLength": 1 },
+        "StartedAtUtc": { "type": "string", "format": "date-time" },
+        "EndedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded", "NotCollected"] }
+      }
+    },
+    "EvidenceCompleteness": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "Status", "MissingKinds", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string" },
+        "Status": { "enum": ["Complete", "Incomplete"] },
+        "MissingKinds": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "HostConfig": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "ObservedAtUtc", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string" },
+        "ObservedAtUtc": { "type": "string", "format": "date-time" },
+        "OsName": { "type": ["string", "null"] },
+        "OsBuild": { "type": ["string", "null"] },
+        "LogicalProcessorCount": { "type": ["integer", "null"], "minimum": 1 },
+        "MemoryBytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "StorageConfig": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "VolumeId", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string" },
+        "VolumeId": { "type": "string" },
+        "FreeBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "CapacityBytes": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "SSASConfig": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "InstanceId", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string" },
+        "InstanceId": { "type": "string" },
+        "ProductVersion": { "type": ["string", "null"] },
+        "DeploymentMode": { "type": ["string", "null"] }
+      }
+    },
+    "ModelInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ModelId", "ServerId", "EvidenceIds"],
+      "properties": {
+        "ModelId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "ModelName": { "type": ["string", "null"] },
+        "CompatibilityLevel": { "type": ["integer", "null"] },
+        "ModelMode": { "type": ["string", "null"] }
+      }
+    },
+    "TableInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["TableId", "ModelId", "EvidenceIds"],
+      "properties": {
+        "TableId": { "type": "string" },
+        "ModelId": { "type": "string" },
+        "TableName": { "type": ["string", "null"] }
+      }
+    },
+    "PartitionInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["PartitionId", "TableId", "EvidenceIds"],
+      "properties": {
+        "PartitionId": { "type": "string" },
+        "TableId": { "type": "string" },
+        "StorageMode": { "type": ["string", "null"] },
+        "State": { "type": ["string", "null"] }
+      }
+    },
+    "RelationshipInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["RelationshipId", "ModelId", "EvidenceIds"],
+      "properties": {
+        "RelationshipId": { "type": "string" },
+        "ModelId": { "type": "string" },
+        "IsActive": { "type": ["boolean", "null"] }
+      }
+    },
+    "MeasureInventory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["MeasureId", "TableId", "EvidenceIds"],
+      "properties": {
+        "MeasureId": { "type": "string" },
+        "TableId": { "type": "string" },
+        "MeasureName": { "type": ["string", "null"] }
+      }
+    },
+    "ProcessingHistory": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ProcessingId", "ServerId", "StartedAtUtc", "EvidenceIds"],
+      "properties": {
+        "ProcessingId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "StartedAtUtc": { "type": "string", "format": "date-time" },
+        "EndedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "Outcome": { "type": ["string", "null"] }
+      }
+    },
+    "PerfSample": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["SampleId", "ServerId", "TimestampUtc", "EvidenceIds"],
+      "properties": {
+        "SampleId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "TimestampUtc": { "type": "string", "format": "date-time" },
+        "CounterName": { "type": ["string", "null"] },
+        "Value": { "type": ["number", "null"] }
+      }
+    },
+    "SessionCommandLockSnapshot": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["SnapshotId", "ServerId", "CapturedAtUtc", "EvidenceIds"],
+      "properties": {
+        "SnapshotId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "CapturedAtUtc": { "type": "string", "format": "date-time" },
+        "Sessions": { "type": "array" },
+        "Commands": { "type": "array" },
+        "Locks": { "type": "array" }
+      }
+    },
+    "AzureVMConfig": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["ServerId", "ResourceId", "EvidenceIds"],
+      "properties": {
+        "ServerId": { "type": "string" },
+        "ResourceId": { "type": "string" },
+        "Region": { "type": ["string", "null"] },
+        "VmSize": { "type": ["string", "null"] }
+      }
+    },
+    "AzureMetricSample": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["MetricSampleId", "ResourceId", "TimestampUtc", "EvidenceIds"],
+      "properties": {
+        "MetricSampleId": { "type": "string" },
+        "ResourceId": { "type": "string" },
+        "TimestampUtc": { "type": "string", "format": "date-time" },
+        "MetricName": { "type": "string" },
+        "Value": { "type": ["number", "null"] },
+        "Unit": { "type": ["string", "null"] }
+      }
+    },
+    "XEventEvent": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["EventId", "ServerId", "TimestampUtc", "EvidenceIds"],
+      "properties": {
+        "EventId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "TimestampUtc": { "type": "string", "format": "date-time" },
+        "EventName": { "type": ["string", "null"] },
+        "SessionId": { "type": ["string", "null"] }
+      }
+    },
+    "CorrelationTimelineEvent": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["TimelineEventId", "CaptureId", "TimestampUtc", "EvidenceIds"],
+      "properties": {
+        "TimelineEventId": { "type": "string" },
+        "CaptureId": { "type": "string" },
+        "TimestampUtc": { "type": "string", "format": "date-time" },
+        "SourceTimestamp": { "type": ["string", "null"] },
+        "CorrelationConfidence": { "enum": ["Exact", "High", "Medium", "Low", "Uncorrelated"] }
+      }
+    },
+    "RuleResult": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["RuleResultId", "RuleId", "Passed", "EvidenceIds"],
+      "properties": {
+        "RuleResultId": { "type": "string" },
+        "RuleId": { "type": "string" },
+        "Passed": { "type": "boolean" },
+        "Severity": { "enum": ["Informational", "Low", "Medium", "High", "Critical"] }
+      }
+    },
+    "TriageDecision": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["TriageId", "ServerId", "Status", "EvidenceIds"],
+      "properties": {
+        "TriageId": { "type": "string" },
+        "ServerId": { "type": "string" },
+        "Status": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
+        "Score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "Reviewer": { "type": ["string", "null"] },
+        "OverrideJustification": { "type": ["string", "null"] }
+      }
+    },
+    "Finding": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["FindingId", "Title", "EvidenceIds", "RuleIds"],
+      "properties": {
+        "FindingId": { "type": "string" },
+        "Title": { "type": "string" },
+        "RuleIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "Confidence": { "enum": ["Low", "Medium", "High"] },
+        "Status": { "type": "string" }
+      }
+    },
+    "Recommendation": {
+      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
+      "required": ["RecommendationId", "FindingId", "RuleIds", "EvidenceIds"],
+      "properties": {
+        "RecommendationId": { "type": "string" },
+        "FindingId": { "type": "string" },
+        "RuleIds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "Priority": { "enum": ["P1", "P2", "P3", "P4"] },
+        "Owner": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

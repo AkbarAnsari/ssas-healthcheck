@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-perf-counters.schema.json",
+  "title": "Reviewed Windows performance counter catalog",
+  "type": "object",
+  "required": ["QueryLibraryVersion", "Provider", "SamplingMode", "Counters"],
+  "properties": {
+    "QueryLibraryVersion": { "const": "1.0.0" },
+    "Provider": { "const": "WindowsPerformanceCounter" },
+    "SamplingMode": { "const": "OneSecondDelta" },
+    "Counters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["CounterId", "CounterPath", "Unit"],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "CounterPath": {
+            "enum": [
+              "\\Processor(_Total)\\% Processor Time",
+              "\\Memory\\Available MBytes",
+              "\\Memory\\Pages/sec",
+              "\\System\\Processor Queue Length",
+              "\\PhysicalDisk(_Total)\\Avg. Disk sec/Read",
+              "\\PhysicalDisk(_Total)\\Avg. Disk sec/Write",
+              "\\PhysicalDisk(_Total)\\Current Disk Queue Length"
+            ]
+          },
+          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

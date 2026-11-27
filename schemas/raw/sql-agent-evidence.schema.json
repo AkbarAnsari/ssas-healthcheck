@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/sql-agent-evidence.schema.json",
+  "title": "SQL Agent baseline evidence",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "SqlServerInstance", "CapturedAtUtc", "Status", "Queries", "Jobs", "Schedules", "LatestHistory"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "SqlServerInstance": { "type": "string", "minLength": 1 },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Queries": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["QueryId", "Required", "Status", "RecordCount", "ErrorCode"],
+        "properties": {
+          "QueryId": { "enum": ["jobs", "schedules", "latest-history"] },
+          "Required": { "type": "boolean" },
+          "Status": { "enum": ["Succeeded", "Failed"] },
+          "RecordCount": { "type": "integer", "minimum": 0 },
+          "ErrorCode": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["JobId", "JobName", "Enabled", "CategoryName", "CreatedAtLocal", "ModifiedAtLocal"],
+        "properties": {
+          "JobId": { "type": "string", "format": "uuid" },
+          "JobName": { "type": "string" },
+          "Enabled": { "type": "boolean" },
+          "CategoryName": { "type": ["string", "null"] },
+          "CreatedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" },
+          "ModifiedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Schedules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["JobId", "JobName", "ScheduleName", "Enabled", "FrequencyType", "FrequencyInterval", "SubdayFrequencyType", "SubdayFrequencyInterval", "RecurrenceFactor", "ActiveStartDate", "ActiveStartTime", "NextRunDate", "NextRunTime"],
+        "properties": {
+          "JobId": { "type": "string", "format": "uuid" },
+          "JobName": { "type": "string" },
+          "ScheduleName": { "type": "string" },
+          "Enabled": { "type": "boolean" },
+          "FrequencyType": { "type": "integer" },
+          "FrequencyInterval": { "type": "integer" },
+          "SubdayFrequencyType": { "type": "integer" },
+          "SubdayFrequencyInterval": { "type": "integer" },
+          "RecurrenceFactor": { "type": "integer" },
+          "ActiveStartDate": { "type": "integer" },
+          "ActiveStartTime": { "type": "integer" },
+          "NextRunDate": { "type": "integer" },
+          "NextRunTime": { "type": "integer" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "LatestHistory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["JobId", "JobName", "LastRunStatus", "LastRunDate", "LastRunTime", "LastRunDuration", "RetriesAttempted"],
+        "properties": {
+          "JobId": { "type": "string", "format": "uuid" },
+          "JobName": { "type": "string" },
+          "LastRunStatus": { "type": ["integer", "null"], "minimum": 0, "maximum": 4 },
+          "LastRunDate": { "type": ["integer", "null"] },
+          "LastRunTime": { "type": ["integer", "null"] },
+          "LastRunDuration": { "type": ["integer", "null"] },
+          "RetriesAttempted": { "type": ["integer", "null"], "minimum": 0 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

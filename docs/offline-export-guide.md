@@ -1,0 +1,33 @@
+# Offline evidence export and import
+
+1. Obtain customer approval for the specific servers, evidence types, and collection window.
+2. Place approved read-only outputs under `runs/<RunId>/<ServerId>/host`, `ssas/dmv`, `ssas/model`, `jobs`, `perf`, or `azure`. AzureVM evidence uses `azure/vm-inventory.json` and `azure/monitor-metrics.json`, both with the versioned raw schemas.
+3. Prepare `inventory.csv` with unique safe `ServerId` values, non-empty `InstanceId` values, and `Platform` set to `OnPremises` or `AzureVM`.
+4. From a trusted toolkit copy, create and verify the OfflineExport package:
+
+   ```powershell
+   New-ABFRLOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv -WhatIf
+   New-ABFRLOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv
+   ```
+
+   The command requires an existing staged run with evidence beneath it, refuses to overwrite package metadata or inventory, and hashes every package artifact. It does not collect evidence or extract archives.
+5. Transfer the verified package using the customer-approved secure channel. Keep source evidence files unchanged.
+6. On the assessment workstation, stage ZIP archives in a dedicated access-controlled location:
+
+   ```powershell
+   Import-ABFRLOfflineEvidenceArchive -ArchivePath .\EvidencePack.zip -QuarantineRoot .\quarantine -WhatIf
+   $import = Import-ABFRLOfflineEvidenceArchive -ArchivePath .\EvidencePack.zip -QuarantineRoot .\quarantine
+   $import.PackageRoot
+   ```
+
+   Review the `quarantine-status.json` sidecar and use the returned package path only when status is `Succeeded`. Rejected content remains isolated in quarantine for review; do not process it.
+7. For extracted directories, or after successful ZIP verification, run `Import-ABFRLOfflineEvidence`, then `Test-ABFRLEvidenceCompleteness`. If freshness is required, separately choose and supply policy thresholds:
+
+   ```powershell
+   Test-ABFRLEvidenceFreshness -PackageRoot $import.PackageRoot -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
+   ```
+
+   Missing or legacy timestamps are reported as `Unknown`; the command does not change completeness or triage.
+8. Process only a verified package with `Invoke-ABFRLBaseline`.
+
+ZIP import enforces limits of 10,000 entries, 256 MiB per file, 1 GiB compressed and expanded total, and a 1,000:1 maximum entry compression ratio. It rejects traversal, unsafe Windows path segments, links, duplicate/case-colliding paths, and file/directory conflicts. Other archive formats are unsupported; imported files are never executed.

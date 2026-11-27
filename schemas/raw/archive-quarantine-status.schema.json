@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/archive-quarantine-status.schema.json",
+  "title": "Archive quarantine status",
+  "type": "object",
+  "required": ["SchemaVersion", "Status", "ArchiveFileName", "ArchiveSha256", "VerifiedArtifactCount", "VerifiedAtUtc", "ErrorCode", "ExecutedContent"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "Status": { "enum": ["Verified", "Rejected"] },
+    "ArchiveFileName": { "type": "string", "minLength": 1 },
+    "ArchiveSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "VerifiedArtifactCount": { "type": "integer", "minimum": 0 },
+    "VerifiedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+    "RejectedAtUtc": { "type": "string", "format": "date-time" },
+    "ErrorCode": { "type": ["string", "null"] },
+    "ExecutedContent": { "const": false }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "Status": { "const": "Verified" } } },
+      "then": { "properties": { "ErrorCode": { "type": "null" } }, "required": ["VerifiedAtUtc"] }
+    },
+    {
+      "if": { "properties": { "Status": { "const": "Rejected" } } },
+      "then": { "properties": { "ErrorCode": { "type": "string", "minLength": 1 } }, "required": ["RejectedAtUtc"] }
+    }
+  ],
+  "additionalProperties": false
+}

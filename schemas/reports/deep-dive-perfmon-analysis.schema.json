@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/reports/deep-dive-perfmon-analysis.schema.json",
+  "title": "Descriptive Deep Dive PerfMon analysis",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "RunId", "Scope", "Interpretation", "CorrelationPolicy", "CaptureCount", "Captures"],
+  "properties": {
+    "ReportSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "Scope": { "const": "DescriptiveOnly" },
+    "Interpretation": { "const": "Descriptive statistics only; no thresholds, diagnosis, or health conclusion are applied." },
+    "CorrelationPolicy": { "const": "Same server and run association only; correlation is not causal." },
+    "EventCorrelationPolicy": { "const": "Timestamp overlap is inclusive and non-causal; clocks may differ and missing or partial captures do not prove absence." },
+    "CaptureCount": { "type": "integer", "minimum": 1 },
+    "Captures": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["EvidenceId", "SourceSha256", "CaptureId", "ServerId", "StartedAtUtc", "EndedAtUtc", "RequestedDurationSeconds", "SampleIntervalSeconds", "SampleRoundCount", "CaptureStatus", "TriageStatus", "CorrelationType", "RelatedFindingIds", "CounterSummaries"],
+        "properties": {
+          "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
+          "SourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+          "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+          "StartedAtUtc": { "type": "string", "format": "date-time" },
+          "EndedAtUtc": { "type": "string", "format": "date-time" },
+          "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 300 },
+          "SampleIntervalSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+          "SampleRoundCount": { "type": "integer", "minimum": 1, "maximum": 301 },
+          "CaptureStatus": { "enum": ["Succeeded", "Partial", "Failed"] },
+          "TriageStatus": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
+          "CorrelationType": { "const": "SameServerSameRunNonCausal" },
+          "RelatedFindingIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^finding-[0-9a-f]{24}$" } },
+          "XEventAssociations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["EvidenceId", "SourceSha256", "Engine", "CaptureStatus", "StartedAtUtc", "EndedAtUtc", "CaptureWindowsOverlap", "ObservedEventCount", "EventsInPerfMonWindow", "RejectedEventCount", "Truncated", "BufferDroppedEventCount", "BufferTruncated"],
+              "properties": {
+                "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
+                "SourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "Engine": { "enum": ["SSAS", "SqlServer"] },
+                "CaptureStatus": { "enum": ["Succeeded", "Partial"] },
+                "StartedAtUtc": { "type": "string", "format": "date-time" },
+                "EndedAtUtc": { "type": "string", "format": "date-time" },
+                "CaptureWindowsOverlap": { "type": "boolean" },
+                "ObservedEventCount": { "type": "integer", "minimum": 0 },
+                "EventsInPerfMonWindow": { "type": "integer", "minimum": 0 },
+                "RejectedEventCount": { "type": "integer", "minimum": 0 },
+                "Truncated": { "type": "boolean" },
+                "BufferDroppedEventCount": { "type": ["integer", "null"], "minimum": 0 },
+                "BufferTruncated": { "type": ["boolean", "null"] }
+              },
+              "additionalProperties": false
+            }
+          },
+          "CounterSummaries": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "items": {
+              "type": "object",
+              "required": ["CounterId", "Unit", "Status", "ExpectedSampleRounds", "SuccessfulSampleRounds", "MissingSampleRounds", "ErrorCount", "ObservationCount", "DistinctInstanceCount", "Minimum", "Median", "Mean", "Maximum", "FirstSampleUtc", "LastSampleUtc"],
+              "properties": {
+                "CounterId": {
+                  "enum": ["processor-total", "memory-available-mb", "memory-pages-per-second", "system-processor-queue", "physical-disk-read-latency", "physical-disk-write-latency", "physical-disk-queue"]
+                },
+                "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] },
+                "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+                "ExpectedSampleRounds": { "type": "integer", "minimum": 2, "maximum": 301 },
+                "SuccessfulSampleRounds": { "type": "integer", "minimum": 0, "maximum": 301 },
+                "MissingSampleRounds": { "type": "integer", "minimum": 0, "maximum": 301 },
+                "ErrorCount": { "type": "integer", "minimum": 0, "maximum": 301 },
+                "ObservationCount": { "type": "integer", "minimum": 0 },
+                "DistinctInstanceCount": { "type": "integer", "minimum": 0 },
+                "Minimum": { "type": ["number", "null"], "minimum": 0 },
+                "Median": { "type": ["number", "null"], "minimum": 0 },
+                "Mean": { "type": ["number", "null"], "minimum": 0 },
+                "Maximum": { "type": ["number", "null"], "minimum": 0 },
+                "FirstSampleUtc": { "type": ["string", "null"], "format": "date-time" },
+                "LastSampleUtc": { "type": ["string", "null"], "format": "date-time" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

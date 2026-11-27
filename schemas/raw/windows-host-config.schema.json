@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-host-config.schema.json",
+  "title": "WindowsHostConfig",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "TargetComputerName",
+    "CollectedAtUtc",
+    "OperatingSystem",
+    "ComputerSystem",
+    "Processors",
+    "PageFiles",
+    "RelevantServices",
+    "NetworkAdapters",
+    "TimeZone",
+    "RedactionState",
+    "Status",
+    "Components"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "ServerId": { "type": "string", "minLength": 1 },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "TargetComputerName": { "type": "string", "minLength": 1 },
+    "CollectedAtUtc": { "type": "string", "format": "date-time" },
+    "OperatingSystem": { "type": "array" },
+    "ComputerSystem": { "type": "array" },
+    "Processors": { "type": "array" },
+    "PageFiles": { "type": "array" },
+    "RelevantServices": { "type": "array" },
+    "NetworkAdapters": { "type": "array" },
+    "TimeZone": { "type": "array" },
+    "RedactionState": { "const": "Applied" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["Component", "ClassName", "Required", "Status", "RecordCount"],
+        "properties": {
+          "Component": { "type": "string" },
+          "ClassName": { "type": "string" },
+          "Required": { "type": "boolean" },
+          "Status": { "enum": ["Succeeded", "Failed", "NotApplicable"] },
+          "RecordCount": { "type": "integer", "minimum": 0 },
+          "Sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "ErrorCode": { "type": ["string", "null"] }
+        }
+      }
+    }
+  },
+  "additionalProperties": true
+}

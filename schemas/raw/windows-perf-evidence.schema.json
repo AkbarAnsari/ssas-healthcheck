@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-perf-evidence.schema.json",
+  "title": "Windows performance counter evidence",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "CapturedAtUtc", "Status", "Counters", "Samples"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Counters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["CounterId", "CounterPath", "Unit", "Status", "SampleCount", "ErrorCode"],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "CounterPath": { "type": "string", "minLength": 1 },
+          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] },
+          "Status": { "enum": ["Succeeded", "Failed"] },
+          "SampleCount": { "type": "integer", "minimum": 0 },
+          "ErrorCode": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["CounterId", "TimestampUtc", "SampleWindowSeconds", "InstanceName", "Value", "Unit"],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "TimestampUtc": { "type": "string", "format": "date-time" },
+          "SampleWindowSeconds": { "type": "number", "exclusiveMinimum": 0 },
+          "InstanceName": { "type": ["string", "null"] },
+          "Value": { "type": "number", "minimum": 0 },
+          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

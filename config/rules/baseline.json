@@ -1,0 +1,41 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Rules": [
+    {
+      "RuleId": "EVIDENCE-SSAS-DMV",
+      "Title": "SSAS DMV evidence is present",
+      "Severity": "High",
+      "Operator": "EvidenceKindPresent",
+      "Value": "ssas/dmv",
+      "FindingDescription": "No successful SSAS DMV evidence is indexed for this server.",
+      "RecommendationText": "Collect approved read-only SSAS DMV evidence for this server, then rerun the assessment."
+    },
+    {
+      "RuleId": "EVIDENCE-SSAS-MODEL",
+      "Title": "SSAS model evidence is present",
+      "Severity": "High",
+      "Operator": "EvidenceKindPresent",
+      "Value": "ssas/model",
+      "FindingDescription": "No successful SSAS model evidence is indexed for this server.",
+      "RecommendationText": "Collect approved read-only model inventory evidence for this server, then rerun the assessment."
+    },
+    {
+      "RuleId": "EVIDENCE-HOST",
+      "Title": "Host evidence is present",
+      "Severity": "High",
+      "Operator": "EvidenceKindPresent",
+      "Value": "host",
+      "FindingDescription": "No successful host evidence is indexed for this server.",
+      "RecommendationText": "Collect approved read-only host evidence for this server, then rerun the assessment."
+    },
+    {
+      "RuleId": "EVIDENCE-ARTIFACT-COUNT",
+      "Title": "At least three evidence files are indexed",
+      "Severity": "Medium",
+      "Operator": "EvidenceCountAtLeast",
+      "Value": 3,
+      "FindingDescription": "The indexed artifact count is below the reviewed baseline minimum.",
+      "RecommendationText": "Review collection coverage and add approved evidence artifacts needed to meet the configured minimum."
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-deep-dive-perfmon.schema.json",
+  "title": "Bounded Deep Dive Windows performance counter evidence",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "CaptureId",
+    "CollectorName",
+    "StartedAtUtc",
+    "EndedAtUtc",
+    "RequestedDurationSeconds",
+    "SampleIntervalSeconds",
+    "MaximumSampleRounds",
+    "SampleRoundCount",
+    "Status",
+    "Counters",
+    "Samples",
+    "Failures"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "CollectorName": { "const": "Get-ABFRLWindowsDeepDivePerfMonEvidence" },
+    "StartedAtUtc": { "type": "string", "format": "date-time" },
+    "EndedAtUtc": { "type": "string", "format": "date-time" },
+    "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 300 },
+    "SampleIntervalSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "MaximumSampleRounds": { "type": "integer", "minimum": 2, "maximum": 301 },
+    "SampleRoundCount": { "type": "integer", "minimum": 1, "maximum": 301 },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Counters": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "CounterId",
+          "CounterPath",
+          "Unit",
+          "Status",
+          "ExpectedSampleRounds",
+          "SuccessfulSampleRounds",
+          "ErrorCount"
+        ],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "CounterPath": { "type": "string", "minLength": 1 },
+          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+          "ExpectedSampleRounds": { "type": "integer", "minimum": 2, "maximum": 301 },
+          "SuccessfulSampleRounds": { "type": "integer", "minimum": 0, "maximum": 301 },
+          "ErrorCount": { "type": "integer", "minimum": 0, "maximum": 301 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "CounterId",
+          "SampleIndex",
+          "TimestampUtc",
+          "SampleWindowSeconds",
+          "InstanceName",
+          "Value",
+          "Unit"
+        ],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 300 },
+          "TimestampUtc": { "type": "string", "format": "date-time" },
+          "SampleWindowSeconds": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+          "InstanceName": { "type": ["string", "null"], "maxLength": 256 },
+          "Value": { "type": "number", "minimum": 0 },
+          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["CounterId", "SampleIndex", "ErrorCode"],
+        "properties": {
+          "CounterId": {
+            "enum": [
+              "processor-total",
+              "memory-available-mb",
+              "memory-pages-per-second",
+              "system-processor-queue",
+              "physical-disk-read-latency",
+              "physical-disk-write-latency",
+              "physical-disk-queue"
+            ]
+          },
+          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 300 },
+          "ErrorCode": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

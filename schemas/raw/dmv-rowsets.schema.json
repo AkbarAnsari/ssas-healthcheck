@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/dmv-rowsets.schema.json",
+  "title": "ReviewedSSASDmvQueryCatalog",
+  "type": "object",
+  "required": ["QueryLibraryVersion", "DiscoveryQuery", "Rowsets"],
+  "properties": {
+    "QueryLibraryVersion": { "const": "1.0.0" },
+    "DiscoveryQuery": { "const": "DISCOVER_SCHEMA_ROWSETS" },
+    "Rowsets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["Rowset", "Required"],
+        "properties": {
+          "Rowset": {
+            "enum": [
+              "DBSCHEMA_CATALOGS",
+              "DISCOVER_PROPERTIES",
+              "DISCOVER_SESSIONS",
+              "DISCOVER_CONNECTIONS",
+              "DISCOVER_COMMANDS",
+              "DISCOVER_JOBS",
+              "DISCOVER_LOCKS",
+              "DISCOVER_TRANSACTIONS",
+              "DISCOVER_OBJECT_MEMORY_USAGE",
+              "DISCOVER_MEMORYGRANT",
+              "TMSCHEMA_MODEL",
+              "TMSCHEMA_TABLES",
+              "TMSCHEMA_COLUMNS",
+              "TMSCHEMA_MEASURES",
+              "TMSCHEMA_PARTITIONS",
+              "TMSCHEMA_RELATIONSHIPS",
+              "TMSCHEMA_DATA_SOURCES",
+              "DISCOVER_CALC_DEPENDENCY"
+            ]
+          },
+          "Required": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

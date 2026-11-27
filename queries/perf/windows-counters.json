@@ -1,0 +1,14 @@
+{
+  "QueryLibraryVersion": "1.0.0",
+  "Provider": "WindowsPerformanceCounter",
+  "SamplingMode": "OneSecondDelta",
+  "Counters": [
+    { "CounterId": "processor-total", "CounterPath": "\\Processor(_Total)\\% Processor Time", "Unit": "Percent" },
+    { "CounterId": "memory-available-mb", "CounterPath": "\\Memory\\Available MBytes", "Unit": "Megabytes" },
+    { "CounterId": "memory-pages-per-second", "CounterPath": "\\Memory\\Pages/sec", "Unit": "PagesPerSecond" },
+    { "CounterId": "system-processor-queue", "CounterPath": "\\System\\Processor Queue Length", "Unit": "Count" },
+    { "CounterId": "physical-disk-read-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Read", "Unit": "Seconds" },
+    { "CounterId": "physical-disk-write-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Write", "Unit": "Seconds" },
+    { "CounterId": "physical-disk-queue", "CounterPath": "\\PhysicalDisk(_Total)\\Current Disk Queue Length", "Unit": "Count" }
+  ]
+}

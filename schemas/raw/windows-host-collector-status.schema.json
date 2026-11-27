@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-host-collector-status.schema.json",
+  "title": "Windows host collector status",
+  "type": "object",
+  "required": ["CollectorName", "CollectorVersion", "SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "Status", "CollectedAtUtc", "Components"],
+  "properties": {
+    "CollectorName": { "const": "Get-ABFRLWindowsHostEvidence" },
+    "CollectorVersion": { "type": "string", "minLength": 1 },
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "CollectedAtUtc": { "type": "string", "format": "date-time" },
+    "Components": { "type": "array" },
+    "HostConfigPath": { "type": "string", "minLength": 1 },
+    "StorageConfigPath": { "type": "string", "minLength": 1 },
+    "OutputPath": { "type": "string", "minLength": 1 }
+  },
+  "additionalProperties": false
+}

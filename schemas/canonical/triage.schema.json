@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/canonical/triage.schema.json",
+  "title": "Server triage decisions",
+  "type": "object",
+  "required": ["TriageSchemaVersion", "RunId", "Decisions"],
+  "properties": {
+    "TriageSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "Decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "InstanceId", "Status", "Score", "HardTriggers", "RuleIds", "EvidenceIds", "ReasonCodes", "Confidence", "Reviewer", "Override", "OverrideReason"],
+        "properties": {
+          "ServerId": { "type": "string", "minLength": 1 },
+          "InstanceId": { "type": "string", "minLength": 1 },
+          "Status": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
+          "Score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+          "HardTriggers": { "type": "array", "items": { "type": "string" } },
+          "RuleIds": { "type": "array", "items": { "type": "string" } },
+          "EvidenceIds": { "type": "array", "items": { "type": "string" } },
+          "ReasonCodes": { "type": "array", "items": { "type": "string" } },
+          "Confidence": { "enum": ["Low", "Medium", "High"] },
+          "Reviewer": { "type": ["string", "null"] },
+          "Override": { "type": ["string", "null"] },
+          "OverrideReason": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

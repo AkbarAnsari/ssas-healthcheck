@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/windows-storage-config.schema.json",
+  "title": "WindowsStorageConfig",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectedAtUtc", "Volumes", "PageFiles", "Status"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "ServerId": { "type": "string", "minLength": 1 },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectedAtUtc": { "type": "string", "format": "date-time" },
+    "Volumes": { "type": "array" },
+    "PageFiles": { "type": "array" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] }
+  },
+  "additionalProperties": true
+}

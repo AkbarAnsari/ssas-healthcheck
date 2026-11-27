@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://abfrl.invalid/schemas/raw/direct-run-status.schema.json",
+  "title": "Direct collection run status",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "StartedAtUtc", "EndedAtUtc", "Status", "Collectors"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "const": "Direct" },
+    "StartedAtUtc": { "type": "string", "format": "date-time" },
+    "EndedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Collectors": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["Collector", "Status", "ErrorCode"],
+        "properties": {
+          "Collector": { "enum": ["SSASDmv", "WindowsHost", "PerfMon", "DeepDivePerfMon", "SSASXEvents", "SqlServerXEvents", "SQLAgent", "AzureEvidence"] },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotApplicable"] },
+          "ErrorCode": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
