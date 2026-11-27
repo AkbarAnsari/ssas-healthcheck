@@ -20,6 +20,7 @@ $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../config/rules/baselin
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/dmv/rowsets.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/dmv-rowsets.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/perf/windows-counters.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-perf-counters.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/sql-agent/query-catalog.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-query-catalog.schema.json') -ErrorAction Stop
+$null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../config/evidence-requirements.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/evidence-requirements.schema.json') -ErrorAction Stop
 $ids = @($rules.Rules | ForEach-Object RuleId)
 if ($ids.Count -ne (@($ids | Sort-Object -Unique)).Count) {
     throw 'Rule IDs must be unique.'
@@ -46,11 +47,11 @@ try {
     $null = Test-Json -LiteralPath $comparisonPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/estate-comparison.schema.json') -ErrorAction Stop
     $comparison = Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json
     if (@($comparison.Profiles | Where-Object {
-                $_.ModelInventoryStatus -ne 'Unknown' -or
+                $_.ModelInventoryStatus -ne 'Partial' -or
                 $null -ne $_.HostMetrics.MemoryBytes -or
-                $null -ne $_.ModelMetrics.ModelCount
+                $_.ModelMetrics.ModelCount -ne 1
             }).Count -gt 0) {
-        throw 'Missing synthetic comparison evidence must remain unknown instead of becoming a zero.'
+        throw 'Synthetic model rowsets must be projected, while missing host values remain unknown.'
     }
     $memorySummary = $comparison.MetricSummaries | Where-Object Metric -eq 'MemoryBytes'
     if ($memorySummary.ObservedCount -ne 0 -or $memorySummary.MissingCount -ne $comparison.ServerCount -or

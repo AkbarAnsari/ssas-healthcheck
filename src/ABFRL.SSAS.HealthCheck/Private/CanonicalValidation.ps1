@@ -65,7 +65,9 @@ function Read-ABFRLVerifiedCanonicalEvidence {
             [string]$record.SourceSha256 -cne [string]$artifact.Sha256 -or
             [string]$record.RelativePath -cne [string]$artifact.RelativePath -or
             [string]$record.ServerId -cne [string]$artifact.ServerId -or
-            [string]$record.InstanceId -cne [string]$artifact.InstanceId) {
+            [string]$record.InstanceId -cne [string]$artifact.InstanceId -or
+            [string]$record.Status -cne [string]$artifact.Status -or
+            [string]$record.Kind -cne [string]$artifact.Kind) {
             throw [System.IO.InvalidDataException]::new("Canonical evidence source does not match its verified manifest entry: $($record.EvidenceId)")
         }
         if (-not $evidenceById.TryAdd([string]$record.EvidenceId, $record)) {

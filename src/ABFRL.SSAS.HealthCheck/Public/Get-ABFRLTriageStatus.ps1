@@ -39,8 +39,7 @@ function Get-ABFRLTriageStatus {
 
     $triage = foreach ($server in @($completeness.Servers | Sort-Object ServerId)) {
         $serverFailedRules = @($failedRules | Where-Object {
-                @($_.EvidenceIds).Count -eq 0 -or
-                @($_.EvidenceIds | Where-Object { $_ -in $server.EvidenceIds }).Count -gt 0
+                [string]$_.ServerId -eq [string]$server.ServerId
             })
         $highRisk = @($serverFailedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 3 }).Count -gt 0
         $review = @($serverFailedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 1 }).Count -gt 0

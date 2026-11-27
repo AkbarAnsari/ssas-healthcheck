@@ -40,7 +40,10 @@ function ConvertTo-ABFRLModelInventory {
         if ([string]::IsNullOrWhiteSpace($serverId) -or $serverId -ne $Matches.server) {
             throw [System.IO.InvalidDataException]::new('Catalog-scoped DMV evidence has an invalid server association.')
         }
-        if ($record.ParseStatus -ne 'Parsed' -or $record.Status -ne 'Succeeded') {
+        if ($record.Status -ne 'Succeeded') {
+            continue
+        }
+        if ($record.ParseStatus -ne 'Parsed') {
             throw [System.IO.InvalidDataException]::new("Catalog-scoped DMV evidence '$($record.RelativePath)' is not successfully parsed.")
         }
 

@@ -20,7 +20,7 @@
           "RunId": { "type": "string", "minLength": 1 },
           "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "SizeBytes": { "type": "integer", "minimum": 0 },
-          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded", "NotCollected"] },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded"] },
           "Kind": { "type": "string", "minLength": 1 },
           "CollectedAtUtc": { "type": ["string", "null"], "format": "date-time" },
           "FileLastWriteTimeUtc": { "type": "string", "format": "date-time" },
@@ -29,13 +29,18 @@
           "OriginalUtcOffset": { "type": ["string", "null"], "pattern": "^[+-]\\d{2}:\\d{2}$" },
           "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"] },
           "TimestampSourceField": { "type": ["string", "null"] },
-          "ExclusionReason": { "type": "string", "minLength": 1 }
+          "ExclusionReason": { "type": "string", "minLength": 1 },
+          "StatusReason": { "type": "string", "minLength": 1 }
         },
         "additionalProperties": true,
         "allOf": [
           {
             "if": { "properties": { "Status": { "const": "Excluded" } } },
             "then": { "required": ["ExclusionReason"] }
+          },
+          {
+            "if": { "properties": { "Status": { "const": "NotApplicable" } } },
+            "then": { "required": ["StatusReason"] }
           },
           {
             "if": { "properties": { "TimestampStatus": { "const": "DeclaredValid" } } },

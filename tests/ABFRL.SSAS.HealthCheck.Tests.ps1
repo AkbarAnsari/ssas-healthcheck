@@ -70,6 +70,28 @@ BeforeAll {
         $package | ConvertTo-Json | Set-Content -LiteralPath $packagePath
     }
 
+    function Set-SyntheticModelRowset {
+        param([string] $ServerRoot, [System.Collections.IDictionary] $Rowsets)
+        $dmvPath = Join-Path $ServerRoot 'ssas/dmv'
+        $statusPath = Join-Path $dmvPath 'collector-status.json'
+        $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json -AsHashtable
+        $catalogName = 'SyntheticModel'
+        $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($catalogName))
+        $catalogPath = Join-Path $dmvPath ('catalog-' + [Convert]::ToHexString($hash).ToLowerInvariant().Substring(0, 16))
+        foreach ($name in $Rowsets.Keys) {
+            $file = Join-Path $catalogPath "$name.xml"
+            Set-Content -LiteralPath $file -Value $Rowsets[$name] -Encoding utf8
+            $status.Rowsets = @($status.Rowsets | Where-Object { $_.Rowset -ne $name -or $_.CatalogName -ne $catalogName })
+            $status.Rowsets += @{
+                Rowset = $name; CatalogName = $catalogName; Required = $false
+                Status = 'Succeeded'; RowCount = 1; ErrorCode = $null
+                Sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+                SourceCommandId = "DMV-$name-v1"
+            }
+        }
+        $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+    }
+
     function New-SyntheticEstateInventory {
         param(
             [Parameter(Mandatory)]
@@ -238,7 +260,7 @@ Describe 'Offline evidence package' {
 
         $result.Status | Should -Be 'Succeeded'
         $result.ExecutedContent | Should -BeFalse
-        $result.ArtifactCount | Should -Be 9
+        $result.ArtifactCount | Should -Be 17
         (Import-ABFRLOfflineEvidence -PackageRoot $result.PackageRoot).Status | Should -Be 'Succeeded'
         $sidecarPath = Join-Path $result.QuarantinePath 'quarantine-status.json'
         Test-Json -LiteralPath $sidecarPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/archive-quarantine-status.schema.json') |
@@ -484,7 +506,7 @@ Describe 'Offline evidence package' {
         $result = Import-ABFRLOfflineEvidence -PackageRoot $fixtureRoot
         $result.Status | Should -Be 'Succeeded'
         $result.ExecutedContent | Should -BeFalse
-        $result.ArtifactCount | Should -Be 9
+        $result.ArtifactCount | Should -Be 17
     }
 
     It 'rejects a package artifact whose hash no longer matches' {
@@ -715,6 +737,13 @@ Describe 'Offline evidence package' {
         $unknownFreshnessRoot = Join-Path $TestDrive 'UnknownFreshnessEvidence'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $unknownFreshnessRoot
         $manifest = Get-Content -LiteralPath (Join-Path $unknownFreshnessRoot 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($artifact in $manifest.Artifacts) {
+            $artifact.TimestampStatus = 'NotInspected'
+            $artifact.CollectedAtUtc = $null
+            $artifact.OriginalTimestamp = $null
+            $artifact.OriginalUtcOffset = $null
+            $artifact.TimestampSourceField = $null
+        }
         $missingTimestampArtifact = $manifest.Artifacts | Where-Object { $_.ServerId -eq 'SYN-ONPREM-01' -and $_.Kind -eq 'host' } | Select-Object -First 1
         $missingTimestampArtifact.TimestampStatus = 'Missing'
         $missingTimestampArtifact.TimestampSourceField = 'CollectedAtUtc'
@@ -735,7 +764,7 @@ Describe 'Offline evidence package' {
         $excludedRoot = Join-Path $TestDrive 'ExcludedCompletenessEvidence'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $excludedRoot
         $manifest = Get-Content -LiteralPath (Join-Path $excludedRoot 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-        $hostArtifact = $manifest.Artifacts | Where-Object { $_.ServerId -eq 'SYN-ONPREM-01' -and $_.Kind -eq 'host' } | Select-Object -First 1
+        $hostArtifact = $manifest.Artifacts | Where-Object { $_.RelativePath -like '*/SYN-ONPREM-01/host/host-config.json' }
         $hostArtifact.Status = 'Excluded'
         $hostArtifact.ExclusionReason = 'Synthetic test exclusion'
         Update-SyntheticManifestCommitment -PackageRoot $excludedRoot -Manifest $manifest
@@ -754,15 +783,16 @@ Describe 'Offline evidence package' {
         Update-SyntheticManifestCommitment -PackageRoot $excludedRoot -Manifest $manifest
         { Import-ABFRLOfflineEvidence -PackageRoot $excludedRoot } | Should -Throw
 
-        foreach ($unsuccessfulStatus in @('Failed', 'Partial', 'NotCollected', 'NotApplicable')) {
+        foreach ($unsuccessfulStatus in @('Failed', 'Partial', 'NotApplicable')) {
             $statusRoot = Join-Path $TestDrive "Unsuccessful-$unsuccessfulStatus"
             & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $statusRoot
             $statusManifest = Get-Content -LiteralPath (Join-Path $statusRoot 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
             $statusArtifact = $statusManifest.Artifacts |
-                Where-Object { $_.ServerId -eq 'SYN-ONPREM-01' -and $_.Kind -eq 'host' } |
+                Where-Object { $_.RelativePath -like '*/SYN-ONPREM-01/host/host-config.json' } |
                 Select-Object -First 1
             $statusArtifact.Status = $unsuccessfulStatus
             $statusArtifact.Remove('ExclusionReason')
+            if ($unsuccessfulStatus -eq 'NotApplicable') { $statusArtifact.StatusReason = 'Synthetic test reason' }
             Update-SyntheticManifestCommitment -PackageRoot $statusRoot -Manifest $statusManifest
             $statusResult = Test-ABFRLEvidenceCompleteness -PackageRoot $statusRoot
             ($statusResult.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds |
@@ -778,6 +808,8 @@ Describe 'Offline evidence package' {
         $invalidTimestampArtifact.TimestampStatus = 'Invalid'
         $invalidTimestampArtifact.TimestampSourceField = 'CollectedAtUtc'
         $invalidTimestampArtifact.OriginalTimestamp = 'not-a-timestamp'
+        $invalidTimestampArtifact.CollectedAtUtc = $null
+        $invalidTimestampArtifact.OriginalUtcOffset = $null
         Update-SyntheticManifestCommitment -PackageRoot $invalidTimestampRoot -Manifest $manifest
 
         $report = Test-ABFRLEvidenceFreshness -PackageRoot $invalidTimestampRoot -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
@@ -817,30 +849,36 @@ Describe 'Offline evidence package' {
                         BuildNumber = '20348'
                     })
                 ComputerSystem = @([ordered]@{ NumberOfLogicalProcessors = $numberOfProcessors; TotalPhysicalMemory = $memoryBytes })
-                Processors = @()
+                Processors = @(@{ Name = 'Synthetic CPU' })
                 PageFiles = @()
                 RelevantServices = @()
                 NetworkAdapters = @()
                 TimeZone = @()
-                Components = @()
+                Components = @(
+                    foreach ($componentName in @('operating-system', 'computer-system', 'processors', 'volumes')) {
+                        @{ Component = $componentName; ClassName = 'Synthetic'; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
+                    }
+                )
                 RedactionState = 'Applied'
                 Status = 'Succeeded'
             }
             $null = New-Item -ItemType Directory -Path (Split-Path -Parent $hostPath) -Force
             $hostConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $hostPath -Encoding utf8
 
-            $catalogPath = Join-Path $serverRoot 'ssas/dmv/catalog-aaaaaaaaaaaaaaaa'
-            $null = New-Item -ItemType Directory -Path $catalogPath -Force
+            foreach ($path in @('host/storage-config.json', 'host/collector-status.json', 'ssas/dmv/collector-status.json')) {
+                $identityPath = Join-Path $serverRoot $path
+                $identityPayload = Get-Content -LiteralPath $identityPath -Raw | ConvertFrom-Json -AsHashtable
+                $identityPayload.InstanceId = $server.InstanceId
+                $identityPayload | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $identityPath -Encoding utf8
+            }
             $rowsets = [ordered]@{
-                'TMSCHEMA_MODEL.xml' = "<root><row><Name>Model-$($server.ServerId)</Name><DefaultMode>Import</DefaultMode></row></root>"
-                'TMSCHEMA_TABLES.xml' = '<root><row><ID>1</ID><Name>Orders</Name></row></root>'
-                'TMSCHEMA_MEASURES.xml' = '<root><row><ID>2</ID><TableID>1</TableID><Name>Total</Name></row></root>'
-                'TMSCHEMA_PARTITIONS.xml' = '<root><row><ID>3</ID><TableID>1</TableID><Mode>Import</Mode><State>Ready</State></row></root>'
-                'TMSCHEMA_RELATIONSHIPS.xml' = '<root><row><ID>4</ID><IsActive>true</IsActive></row></root>'
+                TMSCHEMA_MODEL = "<root><row><Name>Model-$($server.ServerId)</Name><DefaultMode>Import</DefaultMode></row></root>"
+                TMSCHEMA_TABLES = '<root><row><ID>1</ID><Name>Orders</Name></row></root>'
+                TMSCHEMA_MEASURES = '<root><row><ID>2</ID><TableID>1</TableID><Name>Total</Name></row></root>'
+                TMSCHEMA_PARTITIONS = '<root><row><ID>3</ID><TableID>1</TableID><Mode>Import</Mode><State>Ready</State></row></root>'
+                TMSCHEMA_RELATIONSHIPS = '<root><row><ID>4</ID><IsActive>true</IsActive></row></root>'
             }
-            foreach ($rowset in $rowsets.GetEnumerator()) {
-                Set-Content -LiteralPath (Join-Path $catalogPath $rowset.Key) -Value $rowset.Value -Encoding utf8
-            }
+            Set-SyntheticModelRowset -ServerRoot $serverRoot -Rowsets $rowsets
         }
         New-ABFRLEvidenceManifest -PackageRoot $completeRoot -RunId $runId -CollectionMode OfflineExport | Out-Null
         $reportsRoot = Join-Path $completeRoot 'reports'
@@ -1158,8 +1196,7 @@ Describe 'Offline evidence package' {
     It 'projects allowlisted Tabular DMV metadata into model entities with evidence lineage' {
         $modelRoot = Join-Path $TestDrive 'ModelInventoryEvidence'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot
-        $catalogPath = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01/ssas/dmv/catalog-0123456789abcdef'
-        $null = New-Item -ItemType Directory -Path $catalogPath -Force
+        $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
         $rowsets = [ordered]@{
             TMSCHEMA_MODEL = '<root><row><ID>1</ID><Name>Synthetic Model</Name><DefaultMode>1</DefaultMode><Description>not projected</Description></row></root>'
             TMSCHEMA_TABLES = '<root><row><ID>2</ID><Name>Sales</Name><IsHidden>false</IsHidden></row></root>'
@@ -1167,19 +1204,17 @@ Describe 'Offline evidence package' {
             TMSCHEMA_PARTITIONS = '<root><row><ID>4</ID><TableID>2</TableID><Mode>0</Mode><State>Ready</State><Query>not projected</Query></row></root>'
             TMSCHEMA_RELATIONSHIPS = '<root><row><ID>5</ID><IsActive>false</IsActive><FromTableID>2</FromTableID><ToTableID>6</ToTableID></row></root>'
         }
-        foreach ($rowset in $rowsets.Keys) {
-            Set-Content -LiteralPath (Join-Path $catalogPath "$rowset.xml") -Value $rowsets[$rowset] -Encoding utf8
-        }
+        Set-SyntheticModelRowset -ServerRoot $serverRoot -Rowsets $rowsets
         $null = New-ABFRLEvidenceManifest -PackageRoot $modelRoot -RunId 'synthetic-pilot-001'
         $manifest = Get-Content -LiteralPath (Join-Path $modelRoot 'manifest.json') -Raw | ConvertFrom-Json
-        $modelArtifact = $manifest.Artifacts | Where-Object RelativePath -like '*/catalog-*/TMSCHEMA_MODEL.xml'
+        $modelArtifact = $manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/ssas/dmv/catalog-*/TMSCHEMA_MODEL.xml'
         $modelArtifact.SourceCommandId | Should -Be 'DMV-TMSCHEMA_MODEL-v1'
         $modelArtifact.InstanceId | Should -Be 'SYN-ONPREM-01\TABULAR'
 
         $result = ConvertTo-ABFRLCanonicalEvidence -PackageRoot $modelRoot
         $inventoryPath = Join-Path $modelRoot 'normalized/1.0.0/model-inventory.json'
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
-        $model = $inventory.Models | Select-Object -First 1
+        $model = $inventory.Models | Where-Object ServerId -eq 'SYN-ONPREM-01' | Select-Object -First 1
         $table = $inventory.Tables | Select-Object -First 1
         $measure = $inventory.Measures | Select-Object -First 1
         $partition = $inventory.Partitions | Select-Object -First 1
@@ -1216,6 +1251,141 @@ Describe 'Offline evidence package' {
         $modelRecommendation.Priority | Should -Be 'P1'
         $result.Findings.FindingCount | Should -Be $findings.Findings.Count
         $result.Findings.RecommendationCount | Should -Be $recommendations.Recommendations.Count
+    }
+
+    It 'propagates collector failures and rejects contradictory source outcomes' {
+        $root = Join-Path $TestDrive 'TruthfulStatus'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        $statusPath = Join-Path $root 'runs/synthetic-pilot-001/SYN-ONPREM-01/host/collector-status.json'
+        $outcome = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($status in @('Partial', 'Failed')) {
+            $outcome.Status = $status
+            $outcome | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+            $manifest = New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
+            ($manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json').Status |
+                Should -Be $status
+            $result = Invoke-ABFRLBaseline -PackageRoot $root -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+            $result.Completeness | Should -Be 'Incomplete'
+            $decisions = (Get-Content -LiteralPath (Join-Path $root 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json).Decisions
+            ($decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+            ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Healthy'
+        }
+        $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+        $artifact = $manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json'
+        $artifact.Status = 'Partial'
+        Update-SyntheticManifestCommitment -PackageRoot $root -Manifest $manifest
+        { Import-ABFRLOfflineEvidence -PackageRoot $root } | Should -Throw '*contradicts its source outcome*'
+
+        $dmvStatusPath = Join-Path $root 'runs/synthetic-pilot-001/SYN-ONPREM-01/ssas/dmv/collector-status.json'
+        $dmvStatus = Get-Content -LiteralPath $dmvStatusPath -Raw | ConvertFrom-Json -AsHashtable
+        $dmvStatus.Rowsets[0].Status = 'Failed'
+        $dmvStatus | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $dmvStatusPath -Encoding utf8
+        { New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001' } |
+            Should -Throw '*contradicts its rowset outcomes*'
+    }
+
+    It 'rejects invalid status vocabulary and canonical status tampering' {
+        $root = Join-Path $TestDrive 'StatusTampering'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
+        $artifact = $manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json'
+        $artifact.Status = 'NotCollected'
+        Update-SyntheticManifestCommitment -PackageRoot $root -Manifest $manifest
+        { Import-ABFRLOfflineEvidence -PackageRoot $root } | Should -Throw
+        $artifact.Status = 'NotApplicable'
+        Update-SyntheticManifestCommitment -PackageRoot $root -Manifest $manifest
+        { Import-ABFRLOfflineEvidence -PackageRoot $root } | Should -Throw
+
+        $null = New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
+        $canonical = ConvertTo-ABFRLCanonicalEvidence -PackageRoot $root
+        $document = Get-Content -LiteralPath $canonical.OutputPath -Raw | ConvertFrom-Json -AsHashtable
+        ($document.Evidence | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json').Status = 'Partial'
+        $document | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $canonical.OutputPath -Encoding utf8
+        { Invoke-ABFRLRuleEvaluation -CanonicalPath $canonical.OutputPath -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') } |
+            Should -Throw
+    }
+
+    It 'does not treat empty or unverified required DMV output as complete' {
+        $root = Join-Path $TestDrive 'InvalidDmvOutput'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        $dmvPath = Join-Path $root 'runs/synthetic-pilot-001/SYN-ONPREM-01/ssas/dmv'
+        $statusPath = Join-Path $dmvPath 'collector-status.json'
+        $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json -AsHashtable
+        $rowset = $status.Rowsets | Where-Object Rowset -eq 'DISCOVER_PROPERTIES'
+        $xmlPath = Join-Path $dmvPath 'DISCOVER_PROPERTIES.xml'
+        '<root />' | Set-Content -LiteralPath $xmlPath -Encoding utf8
+        $rowset.Sha256 = (Get-FileHash -LiteralPath $xmlPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+        { New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001' } |
+            Should -Throw '*shape or row count*'
+        $rowset.RowCount = 0
+        $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+        $manifest = New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
+        ($manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/ssas/dmv/DISCOVER_PROPERTIES.xml').Status |
+            Should -Be 'Partial'
+        ((Test-ABFRLEvidenceCompleteness -PackageRoot $root).Servers |
+            Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds | Should -Contain 'ssas/dmv'
+        Remove-Item -LiteralPath $statusPath
+        $manifest = New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
+        ($manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/ssas/dmv/DISCOVER_PROPERTIES.xml').Status |
+            Should -Be 'Partial'
+    }
+
+    It 'computes equivalent direct and offline completeness for the same synthetic evidence' {
+        $offlineRoot = Join-Path $TestDrive 'EquivalentOffline'
+        $directRoot = Join-Path $TestDrive 'EquivalentDirect'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $offlineRoot
+        Copy-Item -LiteralPath $offlineRoot -Destination $directRoot -Recurse
+        $packagePath = Join-Path $directRoot 'package.json'
+        $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable
+        $package.CollectionMode = 'Direct'
+        $package | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $packagePath -Encoding utf8
+        foreach ($file in @('vm-inventory.json', 'monitor-metrics.json')) {
+            $path = Join-Path $directRoot "runs/synthetic-pilot-001/SYN-AZURE-01/azure/$file"
+            $payload = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+            $payload.CollectionMode = 'Direct'
+            $payload | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+        }
+        $null = New-ABFRLEvidenceManifest -PackageRoot $directRoot -RunId 'synthetic-pilot-001'
+        foreach ($status in @('Succeeded', 'Partial')) {
+            if ($status -eq 'Partial') {
+                foreach ($root in @($offlineRoot, $directRoot)) {
+                    $path = Join-Path $root 'runs/synthetic-pilot-001/SYN-ONPREM-01/host/collector-status.json'
+                    $outcome = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
+                    $outcome.Status = 'Partial'
+                    $outcome | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+                    $null = New-ABFRLEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
+                }
+            }
+            $offline = Test-ABFRLEvidenceCompleteness -PackageRoot $offlineRoot
+            $direct = Test-ABFRLEvidenceCompleteness -PackageRoot $directRoot
+            $expected = if ($status -eq 'Succeeded') { 'Complete' } else { 'Incomplete' }
+            $offline.Status | Should -Be $expected
+            $direct.Status | Should -Be $expected
+            ($offline.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds |
+                Should -Be ($direct.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds
+        }
+    }
+
+    It 'does not apply an evidence-free failed rule to another server' {
+        $root = Join-Path $TestDrive 'TriageIsolation'
+        $null = New-Item -ItemType Directory -Path $root
+        $completenessPath = Join-Path $root 'completeness.json'
+        $rulesPath = Join-Path $root 'rules.json'
+        @{
+            RunId = 'synthetic'
+            Servers = @(
+                @{ ServerId = 'A'; InstanceId = 'A'; Status = 'Complete'; EvidenceIds = @() },
+                @{ ServerId = 'B'; InstanceId = 'B'; Status = 'Complete'; EvidenceIds = @() }
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $completenessPath
+        @{
+            Results = @(@{ ServerId = 'A'; Passed = $false; Severity = 'High'; RuleId = 'SYNTHETIC'; ReasonCode = 'Missing'; EvidenceIds = @() })
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $rulesPath
+        $result = Get-ABFRLTriageStatus -CompletenessPath $completenessPath -RuleResultsPath $rulesPath
+        $decisions = (Get-Content -LiteralPath $result.OutputPath -Raw | ConvertFrom-Json).Decisions
+        ($decisions | Where-Object ServerId -eq 'A').Status | Should -Be 'DeepDive'
+        ($decisions | Where-Object ServerId -eq 'B').Status | Should -Be 'Healthy'
     }
 
     It 'requires Azure evidence for Azure VM inventory entries' {

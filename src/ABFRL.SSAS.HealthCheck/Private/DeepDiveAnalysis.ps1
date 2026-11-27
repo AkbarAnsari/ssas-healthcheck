@@ -193,7 +193,7 @@ function Get-ABFRLDeepDiveXEventCapture {
     $captures = [System.Collections.Generic.List[object]]::new()
     foreach ($record in @($VerifiedCanonical.Canonical.Evidence | Where-Object {
                 [string]$_.RelativePath -match '^runs/[^/]+/[^/]+/xevents/' -and
-                [string]$_.Status -ceq 'Succeeded'
+                [string]$_.Status -cin @('Succeeded', 'Partial')
             } | Sort-Object RelativePath)) {
         $relativePath = [string]$record.RelativePath
         if ($relativePath -cnotmatch '^runs/([^/]+)/([^/]+)/xevents/(ssas|sqlserver)-xevents\.json$') {
@@ -201,8 +201,8 @@ function Get-ABFRLDeepDiveXEventCapture {
         }
         $runId, $serverId, $engineName = $Matches[1], $Matches[2], $Matches[3]
         $artifact = $manifestById[[string]$record.EvidenceId]
-        if ($null -eq $artifact -or [string]$record.Status -cne 'Succeeded' -or
-            [string]$artifact.Status -cne 'Succeeded' -or
+        if ($null -eq $artifact -or [string]$record.Status -cnotin @('Succeeded', 'Partial') -or
+            [string]$artifact.Status -cne [string]$record.Status -or
             [string]$record.RunId -cne [string]$VerifiedCanonical.Canonical.RunId -or
             [string]$record.RunId -cne $runId -or [string]$record.ServerId -cne $serverId -or
             [string]$record.RelativePath -cne [string]$artifact.RelativePath -or

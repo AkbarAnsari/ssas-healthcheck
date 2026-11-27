@@ -41,20 +41,62 @@ $package | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'package.j
 
 foreach ($server in $inventory) {
     $base = Join-Path $root "runs/$runId/$($server.ServerId)"
-    $sample = [ordered]@{
-        ServerId = $server.ServerId
-        InstanceId = $server.InstanceId
-        Platform = $server.Platform
-        Synthetic = $true
-        Observation = 'Illustrative only; not customer evidence.'
+    $capturedAtUtc = '2026-01-15T12:00:00.0000000Z'
+    $hostPath = Join-Path $base 'host'
+    $dmvPath = Join-Path $base 'ssas/dmv'
+    $null = New-Item -ItemType Directory -Path $hostPath, $dmvPath -Force
+    $components = foreach ($name in @('operating-system', 'computer-system', 'processors', 'volumes')) {
+        [ordered]@{ Component = $name; ClassName = 'Synthetic'; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
     }
-    foreach ($kind in @('host', 'ssas/dmv', 'ssas/model')) {
-        $directory = Join-Path $base $kind
+    [ordered]@{
+        SchemaVersion = '1.0.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        TargetComputerName = $server.HostName; CollectedAtUtc = $capturedAtUtc
+        OperatingSystem = @(@{ Caption = 'Synthetic Windows' }); ComputerSystem = @(@{ SystemType = 'Synthetic' })
+        Processors = @(@{ Name = 'Synthetic CPU' }); PageFiles = @(); RelevantServices = @()
+        NetworkAdapters = @(); TimeZone = @(); Components = @($components)
+        RedactionState = 'Applied'; Status = 'Succeeded'
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'host-config.json') -Encoding utf8
+    [ordered]@{
+        SchemaVersion = '1.0.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        CollectedAtUtc = $capturedAtUtc; Volumes = @(@{ DeviceID = 'S:' }); PageFiles = @(); Status = 'Succeeded'
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'storage-config.json') -Encoding utf8
+    [ordered]@{
+        CollectorName = 'Get-ABFRLWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
+        Components = @($components); HostConfigPath = (Join-Path $hostPath 'host-config.json')
+        StorageConfigPath = (Join-Path $hostPath 'storage-config.json'); OutputPath = $hostPath
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'collector-status.json') -Encoding utf8
+
+    $catalogName = 'SyntheticModel'
+    $catalogHash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($catalogName))
+    $catalogDirectory = 'catalog-' + [Convert]::ToHexString($catalogHash).ToLowerInvariant().Substring(0, 16)
+    $rowsets = @(
+        @{ Name = 'DBSCHEMA_CATALOGS'; Catalog = $null; Xml = '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>' },
+        @{ Name = 'DISCOVER_PROPERTIES'; Catalog = $null; Xml = '<root><row><Name>Synthetic</Name></row></root>' }
+    )
+    if (-not ($OmitOnPremModel -and $server.Platform -eq 'OnPremises')) {
+        $rowsets += @{ Name = 'TMSCHEMA_MODEL'; Catalog = $catalogName; Xml = '<root><row><Name>SyntheticModel</Name></row></root>' }
+    }
+    $rowsetResults = foreach ($rowset in $rowsets) {
+        $directory = if ($rowset.Catalog) { Join-Path $dmvPath $catalogDirectory } else { $dmvPath }
         $null = New-Item -ItemType Directory -Path $directory -Force
-        $file = Join-Path $directory "$($kind.Replace('/','-')).json"
-        $sample['EvidenceKind'] = $kind
-        $sample | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $file -Encoding utf8
+        $file = Join-Path $directory "$($rowset.Name).xml"
+        [System.IO.File]::WriteAllText($file, $rowset.Xml, [System.Text.UTF8Encoding]::new($false))
+        [ordered]@{
+            Rowset = $rowset.Name; CatalogName = $rowset.Catalog
+            Required = $rowset.Name -in @('DBSCHEMA_CATALOGS', 'DISCOVER_PROPERTIES')
+            Status = 'Succeeded'; RowCount = 1; ErrorCode = $null
+            Sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            SourceCommandId = "DMV-$($rowset.Name)-v1"
+        }
     }
+    [ordered]@{
+        CollectorName = 'Get-ABFRLSSASDmvEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
+        Rowsets = @($rowsetResults); OutputPath = $dmvPath
+    } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $dmvPath 'collector-status.json') -Encoding utf8
     if ($server.Platform -eq 'AzureVM' -and -not $OmitAzureEvidence) {
         $directory = Join-Path $base 'azure'
         $null = New-Item -ItemType Directory -Path $directory -Force
@@ -124,10 +166,6 @@ foreach ($server in $inventory) {
         } | ConvertTo-Json -Depth 10 |
             Set-Content -LiteralPath (Join-Path $directory 'monitor-metrics.json') -Encoding utf8
     }
-}
-
-if ($OmitOnPremModel) {
-    Remove-Item -LiteralPath (Join-Path $root "runs/$runId/SYN-ONPREM-01/ssas/model") -Recurse -Force
 }
 
 $modulePath = Join-Path $PSScriptRoot '../src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1'

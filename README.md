@@ -155,7 +155,7 @@ The JSON report also associates verified same-server XEvents captures and counts
 ## Current limitations
 
 - Direct SSAS DMV, Windows host, Windows performance counter, optional SQL Agent, explicitly approved Azure VM/Monitor, and explicitly approved metadata-only SSAS/SQL Server XEvents collectors are implemented, alongside one-server and estate-scale direct runners with checkpointed resume and an OfflineExport package sealer; Tabular model inventory is derived from the reviewed DMV rowsets.
-- Completeness uses the baseline groups `ssas/dmv`, `ssas/model`, and `host`; Azure VM entries also require `azure`.
+- Completeness uses the reviewed capabilities in `config/evidence-requirements.json`: `ssas/dmv`, `ssas/model`, and `host`; Azure VM entries also require `azure`. The model capability uses approved TMSCHEMA rowsets under `ssas/dmv`, not fabricated `ssas/model` raw files. Required evidence must have successful, validated collector outcomes; older offline exports without outcome metadata remain incomplete. See [the evidence contract](docs/adr/0005-evidence-contract-and-status.md).
 - Archive import supports ZIP only, with limits of 10,000 entries, 256 MiB per file, 1 GiB compressed and expanded total, and a 1,000:1 maximum entry compression ratio. Extracted packages and rejected content remain under quarantine for review.
 - Canonical parsing currently handles JSON, CSV, and XML. Tabular model inventory projects only selected model metadata; other artifact formats are indexed without parsing.
 - Monitoring-pack generation is pending the exact requested output format. XEvents and Deep Dive PerfMon analysis are descriptive only and do not infer thresholds or health conclusions.

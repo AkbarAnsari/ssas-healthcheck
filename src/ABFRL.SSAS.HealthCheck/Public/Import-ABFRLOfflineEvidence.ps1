@@ -116,6 +116,10 @@ function Import-ABFRLOfflineEvidence {
             [string]::IsNullOrWhiteSpace([string]$artifact.ExclusionReason)) {
             throw [System.IO.InvalidDataException]::new("Excluded artifact requires a non-empty ExclusionReason: $($artifact.RelativePath)")
         }
+        if ([string]$artifact.Status -eq 'NotApplicable' -and
+            [string]::IsNullOrWhiteSpace([string]$artifact.StatusReason)) {
+            throw [System.IO.InvalidDataException]::new("NotApplicable artifact requires a non-empty StatusReason: $($artifact.RelativePath)")
+        }
         if (-not (Test-ABFRLSafeRelativePath -Path ([string]$artifact.RelativePath))) {
             throw [System.IO.InvalidDataException]::new("Unsafe artifact path in manifest: $($artifact.RelativePath)")
         }
@@ -163,6 +167,13 @@ function Import-ABFRLOfflineEvidence {
         }
         if ((Get-ABFRLSha256 -Path $artifactPath) -ne ([string]$artifact.Sha256).ToLowerInvariant()) {
             throw [System.IO.InvalidDataException]::new("Artifact SHA-256 mismatch: $($artifact.RelativePath)")
+        }
+        $sourceStatus = Get-ABFRLArtifactSourceStatus -PackageRoot $root -RelativePath $relativePath `
+            -RunId ([string]$manifest.RunId) -ServerId ([string]$artifact.ServerId) `
+            -InstanceId ([string]$artifact.InstanceId)
+        $statusPrecedence = @{ Succeeded = 0; NotApplicable = 1; Excluded = 2; Partial = 3; Failed = 4 }
+        if ($statusPrecedence[[string]$artifact.Status] -lt $statusPrecedence[[string]$sourceStatus]) {
+            throw [System.IO.InvalidDataException]::new("Artifact status contradicts its source outcome: $relativePath")
         }
         $evidenceSchemaPath = Get-ABFRLRawEvidenceSchemaPath -RelativePath $relativePath
         if ($evidenceSchemaPath) {

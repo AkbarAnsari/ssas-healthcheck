@@ -1,0 +1,33 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Capabilities": [
+    {
+      "Id": "ssas/dmv",
+      "Platforms": ["OnPremises", "AzureVM"],
+      "Operator": "All",
+      "SourceType": "Rowset",
+      "Sources": ["DBSCHEMA_CATALOGS", "DISCOVER_PROPERTIES"]
+    },
+    {
+      "Id": "ssas/model",
+      "Platforms": ["OnPremises", "AzureVM"],
+      "Operator": "Any",
+      "SourceType": "Rowset",
+      "Sources": ["TMSCHEMA_MODEL", "TMSCHEMA_TABLES", "TMSCHEMA_PARTITIONS"]
+    },
+    {
+      "Id": "host",
+      "Platforms": ["OnPremises", "AzureVM"],
+      "Operator": "All",
+      "SourceType": "File",
+      "Sources": ["host/host-config.json", "host/storage-config.json"]
+    },
+    {
+      "Id": "azure",
+      "Platforms": ["AzureVM"],
+      "Operator": "All",
+      "SourceType": "File",
+      "Sources": ["azure/vm-inventory.json", "azure/monitor-metrics.json"]
+    }
+  ]
+}

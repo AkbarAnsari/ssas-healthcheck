@@ -4,8 +4,10 @@ function New-ABFRLEvidenceManifest {
     Hashes package artifacts and writes a deterministic evidence manifest.
 
     .DESCRIPTION
-    Records every regular file below PackageRoot except package metadata and the
-    manifest itself. Source artifacts are read only and are never rewritten.
+    Records source files below PackageRoot, excluding package metadata, the
+    manifest, and generated normalized, report, and log output. Artifact status
+    reflects validated source outcomes; file existence alone is not success.
+    Source artifacts are read only and are never rewritten.
 
     .PARAMETER PackageRoot
     Root directory of the evidence package.
@@ -106,6 +108,9 @@ function New-ABFRLEvidenceManifest {
         $identityHash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($identity))
         $evidenceId = 'ev-' + [Convert]::ToHexString($identityHash).ToLowerInvariant().Substring(0, 20)
         $timestampMetadata = Get-ABFRLExplicitEvidenceTimestamp -Path $file.FullName -RelativePath $relativePath
+        $sourceStatus = Get-ABFRLArtifactSourceStatus -PackageRoot $root -RelativePath $relativePath `
+            -RunId $RunId -ServerId ([string]$serverId) `
+            -InstanceId $(if ($serverId) { [string]$instanceByServer[$serverId] } else { '' })
         $artifacts.Add([ordered]@{
                 EvidenceId      = $evidenceId
                 RelativePath    = $relativePath
@@ -128,7 +133,7 @@ function New-ABFRLEvidenceManifest {
                 TimestampStatus = $timestampMetadata.TimestampStatus
                 TimestampSourceField = $timestampMetadata.TimestampSourceField
                 Sha256          = Get-ABFRLSha256 -Path $file.FullName
-                Status          = 'Succeeded'
+                Status          = $sourceStatus
                 ErrorCode       = $null
                 ErrorMessage    = $null
                 RedactionState  = if ($CollectionMode -eq 'Direct' -and $relativePath -match '/ssas/dmv/') { 'Applied' } else { 'Unknown' }

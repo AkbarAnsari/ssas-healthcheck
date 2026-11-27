@@ -83,16 +83,19 @@ function Invoke-ABFRLRuleEvaluation {
 
     $verified = Read-ABFRLVerifiedCanonicalEvidence -CanonicalPath $CanonicalPath
     $canonical = $verified.Canonical
+    $requirements = Read-ABFRLEvidenceRequirementCatalog
     $serverGroups = foreach ($server in @($verified.Inventory | Sort-Object ServerId)) {
         $serverEvidence = @($verified.EvidenceByServer[[string]$server.ServerId].ToArray())
         [pscustomobject]@{
             Name = [string]$server.ServerId
+            Server = $server
             Group = $serverEvidence
         }
     }
     $results = foreach ($serverGroup in $serverGroups) {
-        $serverEvidence = @($serverGroup.Group)
-        $observedKinds = @($serverEvidence | ForEach-Object Kind | Sort-Object -Unique)
+        $allServerEvidence = @($serverGroup.Group)
+        $serverEvidence = @($allServerEvidence | Where-Object Status -eq 'Succeeded')
+        $observedKinds = @(Get-ABFRLRuleObservedKind -Server $serverGroup.Server -Artifacts $allServerEvidence -Requirements $requirements)
         $observedCount = $serverEvidence.Count
         foreach ($rule in @($ruleDocument.Rules)) {
             $passed = switch ([string]$rule.Operator) {

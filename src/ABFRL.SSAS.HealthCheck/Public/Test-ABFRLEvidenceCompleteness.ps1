@@ -4,8 +4,9 @@ function Test-ABFRLEvidenceCompleteness {
     Checks evidence manifest integrity and required evidence groups per server.
 
     .DESCRIPTION
-    Validates every manifest hash and checks baseline artifacts by declared
-    server type. Missing required evidence always produces Incomplete.
+    Validates manifest integrity and source outcomes, then checks the reviewed
+    capability requirements by server type. Required missing or unsuccessful
+    evidence always produces Incomplete.
 
     .PARAMETER PackageRoot
     Root directory of a version 1.0.0 evidence package.
@@ -32,39 +33,14 @@ function Test-ABFRLEvidenceCompleteness {
     $inventory = Read-ABFRLInventory -Path $InventoryPath
 
     $manifest = Read-ABFRLJson -Path (Join-Path $root 'manifest.json')
+    $requirements = Read-ABFRLEvidenceRequirementCatalog
     $serverResults = foreach ($server in $inventory | Sort-Object ServerId) {
         $allServerArtifacts = @($manifest.Artifacts | Where-Object ServerId -eq $server.ServerId)
         $serverArtifacts = @($allServerArtifacts | Where-Object Status -eq 'Succeeded')
-        $kinds = @($serverArtifacts | ForEach-Object Kind | Sort-Object -Unique)
-        if ([string]$server.Platform -eq 'AzureVM') {
-            $azureEvidencePaths = @{
-                'vm-inventory.json' = $false
-                'monitor-metrics.json' = $false
-            }
-            foreach ($artifact in $serverArtifacts | Where-Object { [string]$_.Kind -eq 'azure' }) {
-                $fileName = [System.IO.Path]::GetFileName([string]$artifact.RelativePath)
-                if ($azureEvidencePaths.ContainsKey($fileName)) {
-                    $evidencePath = Join-Path $root ([string]$artifact.RelativePath)
-                    $azureEvidence = Read-ABFRLJson -Path $evidencePath
-                    if ([string]$azureEvidence.Status -eq 'Succeeded') {
-                        $azureEvidencePaths[$fileName] = $true
-                    }
-                }
-            }
-            if (@($azureEvidencePaths.Values | Where-Object { -not $_ }).Count -gt 0) {
-                $kinds = @($kinds | Where-Object { $_ -ne 'azure' })
-            }
-        }
+        $capabilities = @(Get-ABFRLCapabilityResult -Server $server -Artifacts $allServerArtifacts -Requirements $requirements)
+        $kinds = @($capabilities | Where-Object Status -eq 'Complete' | ForEach-Object Id)
         $excludedKinds = @($allServerArtifacts | Where-Object Status -eq 'Excluded' | ForEach-Object Kind | Sort-Object -Unique)
-        $missing = [System.Collections.Generic.List[string]]::new()
-        foreach ($requiredKind in @('ssas/dmv', 'ssas/model', 'host')) {
-            if ($requiredKind -notin $kinds) {
-                $missing.Add($requiredKind)
-            }
-        }
-        if ([string]$server.Platform -match 'Azure' -and 'azure' -notin $kinds) {
-            $missing.Add('azure')
-        }
+        $missing = @($capabilities | Where-Object Status -ne 'Complete' | ForEach-Object Id)
 
         [pscustomobject]@{
             ServerId        = [string]$server.ServerId
@@ -74,7 +50,8 @@ function Test-ABFRLEvidenceCompleteness {
             ArtifactCount   = $serverArtifacts.Count
             ExcludedKinds   = $excludedKinds
             PresentKinds    = $kinds
-            MissingKinds    = @($missing.ToArray())
+            MissingKinds    = $missing
+            Capabilities    = $capabilities
             EvidenceIds     = @($serverArtifacts | ForEach-Object EvidenceId | Sort-Object)
         }
     }

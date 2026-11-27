@@ -79,6 +79,7 @@ function New-ABFRLAssessmentAdvisory {
         }
     }
     $resultPairs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $requirements = Read-ABFRLEvidenceRequirementCatalog
     $findings = [System.Collections.Generic.List[object]]::new()
     $recommendations = [System.Collections.Generic.List[object]]::new()
     $priorityBySeverity = @{
@@ -95,6 +96,9 @@ function New-ABFRLAssessmentAdvisory {
             -not $rulesById.TryGetValue([string]$result.RuleId, [ref]$rule)) {
             throw [System.IO.InvalidDataException]::new("Rule result references an unknown server or rule: $($result.ServerId)/$($result.RuleId)")
         }
+        $allServerEvidence = @($serverEvidence)
+        $serverEvidence = @($allServerEvidence | Where-Object Status -eq 'Succeeded')
+        $server = @($verified.Inventory | Where-Object ServerId -eq $result.ServerId)[0]
         $pairKey = "$($result.ServerId.Length):$($result.ServerId)$($result.RuleId)"
         if (-not $resultPairs.Add($pairKey) -or
             [string]$result.Title -cne [string]$rule.Title -or
@@ -118,7 +122,7 @@ function New-ABFRLAssessmentAdvisory {
             throw [System.IO.InvalidDataException]::new("Rule result EvidenceIds do not match its server evidence: $pairKey")
         }
 
-        $observedKinds = @($serverEvidence | ForEach-Object Kind | Sort-Object -Unique)
+        $observedKinds = @(Get-ABFRLRuleObservedKind -Server $server -Artifacts $allServerEvidence -Requirements $requirements)
         $observedCount = $serverEvidence.Count
         $observedMismatch = $false
         if ([string]$rule.Operator -eq 'EvidenceKindPresent') {
