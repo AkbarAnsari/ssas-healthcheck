@@ -46,16 +46,16 @@ foreach ($server in $inventory) {
     [ordered]@{
         SchemaVersion = '1.1.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
         CollectedAtUtc = $capturedAtUtc
-        OperatingSystem = @(@{ Caption = 'Synthetic Windows'; Version = '10.0'; BuildNumber = '20348'; OSArchitecture = '64-bit'; LastBootUpTime = $capturedAtUtc; TotalVisibleMemorySize = 8388608 })
-        ComputerSystem = @(@{ NumberOfProcessors = 1; NumberOfLogicalProcessors = 4; HypervisorPresent = $true; PCSystemType = 2 })
-        Processors = @(@{ NumberOfCores = 4; NumberOfLogicalProcessors = 4; MaxClockSpeed = 3000 })
+        OperatingSystem = @([ordered]@{ Caption = 'Synthetic Windows'; Version = '10.0'; BuildNumber = '20348'; OSArchitecture = '64-bit'; LastBootUpTime = $capturedAtUtc; TotalVisibleMemorySize = 8388608 })
+        ComputerSystem = @([ordered]@{ NumberOfProcessors = 1; NumberOfLogicalProcessors = 4; HypervisorPresent = $true; PCSystemType = 2 })
+        Processors = @([ordered]@{ NumberOfCores = 4; NumberOfLogicalProcessors = 4; MaxClockSpeed = 3000 })
         PageFiles = @(); RelevantServices = @()
-        NetworkAdapters = @(); TimeZone = @(@{ Bias = 0 }); Components = @($components)
+        NetworkAdapters = @(); TimeZone = @([ordered]@{ Bias = 0 }); Components = @($components)
         RedactionState = 'Applied'; Status = 'Succeeded'
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'host-config.json') -Encoding utf8
     [ordered]@{
         SchemaVersion = '1.1.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
-        CollectedAtUtc = $capturedAtUtc; Volumes = @(@{ FileSystem = 'NTFS'; DriveType = 3; Size = 1000000000; FreeSpace = 500000000 }); PageFiles = @(); Status = 'Succeeded'
+        CollectedAtUtc = $capturedAtUtc; Volumes = @([ordered]@{ FileSystem = 'NTFS'; DriveType = 3; Size = 1000000000; FreeSpace = 500000000 }); PageFiles = @(); Status = 'Succeeded'
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'storage-config.json') -Encoding utf8
     [ordered]@{
         CollectorName = 'Get-SsasHealthWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.1.0'
@@ -67,11 +67,11 @@ foreach ($server in $inventory) {
     $catalogId = 'catalog-0001'
     $catalogDirectory = $catalogId
     $rowsets = @(
-        @{ Name = 'DBSCHEMA_CATALOGS'; Catalog = $null; CatalogId = $null; Xml = "<root><row><CATALOG_ID>$catalogId</CATALOG_ID></row></root>" },
-        @{ Name = 'DISCOVER_PROPERTIES'; Catalog = $null; CatalogId = $null; Xml = '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.1000</Value></row></root>' }
+        [ordered]@{ Name = 'DBSCHEMA_CATALOGS'; Catalog = $null; CatalogId = $null; Xml = "<root><row><CATALOG_ID>$catalogId</CATALOG_ID></row></root>" },
+        [ordered]@{ Name = 'DISCOVER_PROPERTIES'; Catalog = $null; CatalogId = $null; Xml = '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.1000</Value></row></root>' }
     )
     if (-not ($OmitOnPremModel -and $server.Platform -eq 'OnPremises')) {
-        $rowsets += @{ Name = 'TMSCHEMA_MODEL'; Catalog = $catalogId; CatalogId = $catalogId; Xml = '<root><row><DefaultMode>Import</DefaultMode></row></root>' }
+        $rowsets += [ordered]@{ Name = 'TMSCHEMA_MODEL'; Catalog = $catalogId; CatalogId = $catalogId; Xml = '<root><row><DefaultMode>Import</DefaultMode></row></root>' }
     }
     $rowsetResults = foreach ($rowset in $rowsets) {
         $directory = if ($rowset.Catalog) { Join-Path $dmvPath $catalogDirectory } else { $dmvPath }
@@ -120,13 +120,13 @@ foreach ($server in $inventory) {
             Set-Content -LiteralPath (Join-Path $directory 'vm-inventory.json') -Encoding utf8
 
         $metricSpecifications = @(
-            @{ Name = 'Percentage CPU'; Aggregation = 'Average'; Unit = 'Percent' },
-            @{ Name = 'Network In Total'; Aggregation = 'Total'; Unit = 'Bytes' },
-            @{ Name = 'Network Out Total'; Aggregation = 'Total'; Unit = 'Bytes' },
-            @{ Name = 'Disk Read Bytes'; Aggregation = 'Total'; Unit = 'Bytes' },
-            @{ Name = 'Disk Write Bytes'; Aggregation = 'Total'; Unit = 'Bytes' },
-            @{ Name = 'Disk Read Operations/Sec'; Aggregation = 'Average'; Unit = 'CountPerSecond' },
-            @{ Name = 'Disk Write Operations/Sec'; Aggregation = 'Average'; Unit = 'CountPerSecond' }
+            [ordered]@{ Name = 'Percentage CPU'; Aggregation = 'Average'; Unit = 'Percent' },
+            [ordered]@{ Name = 'Network In Total'; Aggregation = 'Total'; Unit = 'Bytes' },
+            [ordered]@{ Name = 'Network Out Total'; Aggregation = 'Total'; Unit = 'Bytes' },
+            [ordered]@{ Name = 'Disk Read Bytes'; Aggregation = 'Total'; Unit = 'Bytes' },
+            [ordered]@{ Name = 'Disk Write Bytes'; Aggregation = 'Total'; Unit = 'Bytes' },
+            [ordered]@{ Name = 'Disk Read Operations/Sec'; Aggregation = 'Average'; Unit = 'CountPerSecond' },
+            [ordered]@{ Name = 'Disk Write Operations/Sec'; Aggregation = 'Average'; Unit = 'CountPerSecond' }
         )
         $azureMetrics = foreach ($metric in $metricSpecifications) {
             [ordered]@{
