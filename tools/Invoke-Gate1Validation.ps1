@@ -32,12 +32,12 @@ function Invoke-SsasHealthCheckedCommand {
         [Parameter(Mandatory)]
         [string] $Name,
         [Parameter(Mandatory)]
-        [scriptblock] $Command,
+        [scriptblock] $Action,
         [Parameter(Mandatory)]
         [System.Collections.Generic.List[object]] $Checks
     )
 
-    & $Command
+    & $Action
     $Checks.Add([pscustomobject]@{
             Name = $Name
             Status = 'Passed'
@@ -99,7 +99,7 @@ $outputFullPath = [System.IO.Path]::GetFullPath($OutputRoot)
 $null = New-Item -ItemType Directory -Path $outputFullPath -Force -ErrorAction Stop
 $checks = [System.Collections.Generic.List[object]]::new()
 
-Invoke-SsasHealthCheckedCommand -Name 'PowerShellSyntax' -Checks $checks -Command {
+Invoke-SsasHealthCheckedCommand -Name 'PowerShellSyntax' -Checks $checks -Action {
     Import-Module (Join-Path $repositoryRoot 'src/SSAS.HealthCheck/SSAS.HealthCheck.psd1') -Force
     Get-ChildItem -LiteralPath @(
         (Join-Path $repositoryRoot 'src'),
@@ -118,7 +118,7 @@ Invoke-SsasHealthCheckedCommand -Name 'PowerShellSyntax' -Checks $checks -Comman
         }
     }
 }
-Invoke-SsasHealthCheckedCommand -Name 'PSScriptAnalyzer' -Checks $checks -Command {
+Invoke-SsasHealthCheckedCommand -Name 'PSScriptAnalyzer' -Checks $checks -Action {
     Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force
     $findings = @(Invoke-ScriptAnalyzer -Path (Join-Path $repositoryRoot 'src') -Recurse -Severity Error, Warning)
     if ($findings.Count -gt 0) {
@@ -126,13 +126,13 @@ Invoke-SsasHealthCheckedCommand -Name 'PSScriptAnalyzer' -Checks $checks -Comman
         throw "PSScriptAnalyzer reported $($findings.Count) finding(s)."
     }
 }
-Invoke-SsasHealthCheckedCommand -Name 'Dependencies' -Checks $checks -Command {
+Invoke-SsasHealthCheckedCommand -Name 'Dependencies' -Checks $checks -Action {
     & (Join-Path $repositoryRoot 'tools/Test-Dependencies.ps1')
 }
-Invoke-SsasHealthCheckedCommand -Name 'SchemasAndContracts' -Checks $checks -Command {
+Invoke-SsasHealthCheckedCommand -Name 'SchemasAndContracts' -Checks $checks -Action {
     & (Join-Path $repositoryRoot 'tools/Test-Contracts.ps1')
 }
-Invoke-SsasHealthCheckedCommand -Name 'SensitiveDataRepository' -Checks $checks -Command {
+Invoke-SsasHealthCheckedCommand -Name 'SensitiveDataRepository' -Checks $checks -Action {
     & (Join-Path $repositoryRoot 'tools/Test-SensitiveData.ps1') -RepositoryRoot $repositoryRoot
 }
 
