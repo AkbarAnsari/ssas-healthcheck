@@ -83,9 +83,40 @@ function Get-SsasHealthSemanticSnapshotHash {
         $documents[$name] = Get-Content -LiteralPath (Join-Path $normalized $name) -Raw |
             ConvertFrom-Json -AsHashtable
     }
-    $json = $documents | ConvertTo-Json -Depth 100 -Compress
+    $canonicalDocuments = ConvertTo-SsasHealthOrderedValue -Value $documents
+    $json = $canonicalDocuments | ConvertTo-Json -Depth 100 -Compress
     [System.IO.File]::WriteAllText($Path, $json, [System.Text.UTF8Encoding]::new($false))
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function ConvertTo-SsasHealthOrderedValue {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [object] $Value
+    )
+
+    if ($null -eq $Value) {
+        return $null
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $ordered = [ordered]@{}
+        foreach ($key in @($Value.Keys | ForEach-Object { [string]$_ } | Sort-Object)) {
+            $ordered[$key] = ConvertTo-SsasHealthOrderedValue -Value $Value[$key]
+        }
+        return $ordered
+    }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $ordered = [ordered]@{}
+        foreach ($name in @($Value.PSObject.Properties.Name | Sort-Object)) {
+            $ordered[$name] = ConvertTo-SsasHealthOrderedValue -Value $Value.PSObject.Properties[$name].Value
+        }
+        return $ordered
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        return @($Value | ForEach-Object { ConvertTo-SsasHealthOrderedValue -Value $_ })
+    }
+    $Value
 }
 
 $repositoryRoot = Get-SsasHealthRepositoryRoot
@@ -237,7 +268,12 @@ $evidence = [ordered]@{
     Environment = $Environment
     StartedAtUtc = $startedAtUtc.ToString('o')
     EndedAtUtc = $endedAtUtc.ToString('o')
-    Runner = if ($env:GITHUB_RUNNER_OS) { $env:GITHUB_RUNNER_OS } else { [System.Environment]::OSVersion.Platform.ToString() }
+    Runner = if ($env:GITHUB_RUNNER_OS) {
+        "GitHub Actions / $env:GITHUB_RUNNER_OS / $env:ImageOS"
+    }
+    else {
+        "$([System.Environment]::OSVersion.Platform) $([System.Environment]::OSVersion.Version)"
+    }
     PowerShellVersion = "$($PSVersionTable.PSVersion.Major).$($PSVersionTable.PSVersion.Minor).$($PSVersionTable.PSVersion.Patch)"
     PesterVersion = $pesterVersion
     PSScriptAnalyzerVersion = $analyzerVersion
