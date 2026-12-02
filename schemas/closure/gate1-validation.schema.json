@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/closure/gate1-validation.schema.json",
+  "title": "Gate 1 closure validation evidence",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "EvidenceSchemaVersion",
+    "Repository",
+    "Branch",
+    "CommitSha",
+    "TreeSha",
+    "Environment",
+    "StartedAtUtc",
+    "EndedAtUtc",
+    "Runner",
+    "PowerShellVersion",
+    "ModuleVersion",
+    "PesterVersion",
+    "PSScriptAnalyzerVersion",
+    "Checks",
+    "TestSuite",
+    "Determinism",
+    "FinalGitStatus",
+    "ExitCode"
+  ],
+  "properties": {
+    "EvidenceSchemaVersion": { "const": "1.0.0" },
+    "Repository": { "type": "string", "minLength": 1 },
+    "Branch": { "type": "string", "minLength": 1 },
+    "CommitSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "TreeSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "Environment": { "enum": ["Local", "Hosted"] },
+    "StartedAtUtc": { "type": "string", "format": "date-time" },
+    "EndedAtUtc": { "type": "string", "format": "date-time" },
+    "Runner": { "type": "string", "minLength": 1 },
+    "PowerShellVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "ModuleVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "PesterVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "PSScriptAnalyzerVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "Checks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["Name", "Status"],
+        "properties": {
+          "Name": { "type": "string", "minLength": 1 },
+          "Status": { "enum": ["Passed", "Failed"] },
+          "Detail": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "TestSuite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "Discovered",
+        "Executed",
+        "Passed",
+        "Failed",
+        "Skipped",
+        "Inconclusive",
+        "NotRun",
+        "CriticalSkipped",
+        "DurationSeconds",
+        "TestIdentities"
+      ],
+      "properties": {
+        "Discovered": { "type": "integer", "minimum": 0 },
+        "Executed": { "type": "integer", "minimum": 0 },
+        "Passed": { "type": "integer", "minimum": 0 },
+        "Failed": { "type": "integer", "minimum": 0 },
+        "Skipped": { "type": "integer", "minimum": 0 },
+        "Inconclusive": { "type": "integer", "minimum": 0 },
+        "NotRun": { "type": "integer", "minimum": 0 },
+        "CriticalSkipped": { "type": "integer", "minimum": 0 },
+        "DurationSeconds": { "type": "number", "minimum": 0 },
+        "TestIdentities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "Determinism": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["SemanticSnapshotSha256A", "SemanticSnapshotSha256B", "Equivalent"],
+      "properties": {
+        "SemanticSnapshotSha256A": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "SemanticSnapshotSha256B": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "Equivalent": { "type": "boolean" }
+      }
+    },
+    "FinalGitStatus": { "type": "array", "items": { "type": "string" } },
+    "ExitCode": { "const": 0 }
+  }
+}

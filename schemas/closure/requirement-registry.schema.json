@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/closure/requirement-registry.schema.json",
+  "title": "Gate 1 closure requirement registry",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["SchemaVersion", "Requirements"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "Requirements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["RequirementId", "Phase", "Status", "Implementation", "Evidence", "RemainingGap"],
+        "properties": {
+          "RequirementId": { "type": "string", "pattern": "^[FCX][0-9]+$" },
+          "Phase": { "type": "string", "pattern": "^[0-9]+$" },
+          "Status": { "enum": ["COMPLETE", "PARTIAL", "MISSING", "NOT VERIFIED", "NOT APPLICABLE"] },
+          "Implementation": { "type": "string" },
+          "Evidence": { "type": "string" },
+          "RemainingGap": { "type": "string" }
+        }
+      }
+    }
+  }
+}

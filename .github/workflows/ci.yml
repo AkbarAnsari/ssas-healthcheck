@@ -11,49 +11,40 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Install pinned development modules
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -SkipPublisherCheck
-      - name: Validate module import and syntax
+      - name: Run complete Gate 1 validation
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Stop'
-          Import-Module ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1 -Force
-          $null = Get-Command -Module SSAS.HealthCheck
-          Get-ChildItem ./src,./tests,./tools -Filter *.ps1 -Recurse | ForEach-Object {
-            $tokens = $null
-            $parseErrors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$parseErrors) | Out-Null
-            if ($parseErrors.Count) { throw "$($_.FullName): $($parseErrors.Message -join '; ')" }
+          ./tools/Invoke-Gate1Validation.ps1 `
+            -Environment Hosted `
+            -OutputRoot ./out/gate1-validation `
+            -ExpectedCommitSha $env:GITHUB_SHA
+      - name: Verify deterministic audit generation
+        shell: pwsh
+        run: |
+          ./tools/New-Gate1CoverageAudit.ps1 `
+            -ValidationEvidencePath ./out/gate1-validation/gate1-validation.json `
+            -OutputPath ./out/gate1-validation/coverage-audit-a.md
+          ./tools/New-Gate1CoverageAudit.ps1 `
+            -ValidationEvidencePath ./out/gate1-validation/gate1-validation.json `
+            -OutputPath ./out/gate1-validation/coverage-audit-b.md
+          if ((Get-FileHash ./out/gate1-validation/coverage-audit-a.md -Algorithm SHA256).Hash -cne
+              (Get-FileHash ./out/gate1-validation/coverage-audit-b.md -Algorithm SHA256).Hash) {
+            throw 'Audit regeneration was not deterministic.'
           }
-      - name: PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force
-          $findings = Invoke-ScriptAnalyzer -Path ./src -Recurse -Severity Error,Warning
-          $findings | Format-Table -AutoSize
-          if ($findings) { throw 'PSScriptAnalyzer reported findings.' }
-      - name: Pester
-        shell: pwsh
-        run: |
-          Import-Module Pester -RequiredVersion 5.7.1 -Force
-          Invoke-Pester ./tests -CI -Output Detailed
-      - name: Schema and sample-data checks
-        shell: pwsh
-        run: |
-          ./tools/Test-Dependencies.ps1
-          ./tools/Test-Contracts.ps1
-      - name: Scan repository for sensitive data
-        shell: pwsh
-        run: ./tools/Test-SensitiveData.ps1
-      - name: Generate synthetic assessment reports
-        shell: pwsh
-        run: |
-          ./tools/New-SyntheticEvidence.ps1 -OutputRoot ./out/EvidencePack
-          Import-Module ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1 -Force
-          $result = Invoke-SsasHealthBaseline -PackageRoot ./out/EvidencePack -RulesPath ./config/rules/baseline.json
-          if ($result.Status -ne 'Succeeded') { throw "Synthetic baseline returned $($result.Status)" }
-          if (-not (Test-Path ./out/EvidencePack/reports/assessment-review.html)) { throw 'HTML report missing.' }
+      - name: Publish sanitized closure evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gate1-closure-evidence-${{ github.sha }}
+          path: |
+            out/gate1-validation/gate1-validation.json
+            out/gate1-validation/semantic-a.json
+            out/gate1-validation/semantic-b.json
+            out/gate1-validation/coverage-audit-a.md
+          if-no-files-found: error
+          retention-days: 30
