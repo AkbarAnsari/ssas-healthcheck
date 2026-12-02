@@ -10,6 +10,8 @@ independent review occurred.
 param(
     [string] $RegistryPath = (Join-Path $PSScriptRoot '../config/closure/gate1-requirements.json'),
     [string] $ValidationEvidencePath,
+    [string] $LocalValidationEvidencePath,
+    [string] $HostedRunId,
     [string] $OutputPath = (Join-Path $PSScriptRoot '../PROJECT_COVERAGE_AUDIT.md'),
     [string] $IndependentReviewer,
     [string] $IndependentReviewRole,
@@ -67,7 +69,8 @@ if ($validation) {
             @{ Status = 'PARTIAL'; Evidence = 'Semantic snapshots differed.'; Gap = 'Resolve deterministic rerun mismatch.' }
         }
         X37 = if ([string]$validation.Environment -eq 'Hosted') {
-            @{ Status = 'COMPLETE'; Evidence = "Hosted GitHub Actions evidence was produced for $($validation.CommitSha)."; Gap = '' }
+            $runEvidence = if ($HostedRunId) { "workflow run $HostedRunId" } else { 'a hosted workflow run' }
+            @{ Status = 'COMPLETE'; Evidence = "Hosted GitHub Actions evidence was produced by $runEvidence for $($validation.CommitSha)."; Gap = '' }
         }
         else {
             @{ Status = 'NOT VERIFIED'; Evidence = 'Validation evidence is local only.'; Gap = 'Run the final workflow on a hosted runner.' }
@@ -80,6 +83,16 @@ if ($validation) {
         X42 = @{
             Status = 'COMPLETE'
             Evidence = 'Synthetic reports were generated and passed the repository sensitive-data scanner.'
+            Gap = ''
+        }
+    }
+    if ($LocalValidationEvidencePath) {
+        $comparison = & (Join-Path $PSScriptRoot 'Compare-Gate1Validation.ps1') `
+            -LocalEvidencePath $LocalValidationEvidencePath `
+            -HostedEvidencePath $ValidationEvidencePath
+        $updates.X40 = @{
+            Status = 'COMPLETE'
+            Evidence = "Local and hosted evidence were equivalent for $($comparison.TestIdentities) test identities and semantic hash $($comparison.SemanticSnapshotSha256)."
             Gap = ''
         }
     }
@@ -131,7 +144,7 @@ $lines.Add('')
 $lines.Add("- Decision: $decision")
 $lines.Add("- Authorized scope: $authorizedScope")
 $lines.Add("- Independent review: $reviewLine")
-$lines.Add('- Full Gate 1 closure requires hosted closure evidence and an independent human review of the exact final state.')
+$lines.Add('- Full Gate 1 closure still requires an independent human review of the exact final state; hosted evidence is recorded separately above.')
 $lines.Add('')
 $lines.Add('## Coverage summary')
 $lines.Add('')
