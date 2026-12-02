@@ -34,6 +34,7 @@ function Invoke-SsasHealthCheckedCommand {
         [Parameter(Mandatory)]
         [scriptblock] $Action,
         [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
         [System.Collections.Generic.List[object]] $Checks
     )
 
