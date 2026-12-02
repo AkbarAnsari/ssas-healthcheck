@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/estate-staging-package.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/estate-staging-package.schema.json",
   "title": "Unsealed estate evidence package metadata",
   "type": "object",
   "required": ["PackageSchemaVersion", "PackageVersion", "RunId", "CollectionMode", "CreatedAtUtc"],

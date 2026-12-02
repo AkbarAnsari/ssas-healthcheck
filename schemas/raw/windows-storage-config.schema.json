@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/windows-storage-config.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/windows-storage-config.schema.json",
   "title": "WindowsStorageConfig",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectedAtUtc", "Volumes", "PageFiles", "Status"],

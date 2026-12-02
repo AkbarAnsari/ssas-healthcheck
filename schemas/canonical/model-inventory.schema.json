@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/model-inventory.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/model-inventory.schema.json",
   "title": "SSAS model inventory",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "Models", "Tables", "Measures", "Partitions", "Relationships"],

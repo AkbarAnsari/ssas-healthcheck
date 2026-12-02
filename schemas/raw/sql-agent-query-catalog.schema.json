@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/sql-agent-query-catalog.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/sql-agent-query-catalog.schema.json",
   "title": "SQL Agent query catalog",
   "type": "object",
   "required": ["QueryLibraryVersion", "Queries"],

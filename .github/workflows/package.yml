@@ -15,9 +15,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $module = Import-PowerShellDataFile ./src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1
+          $module = Import-PowerShellDataFile ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1
           $version = $module.ModuleVersion
-          $stage = Join-Path $PWD "dist/abfrl-ssas-healthcheck-$version"
+          $stage = Join-Path $PWD "dist/ssas-healthcheck-$version"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           @('src','tools','queries','profiles','schemas','config','docs','README.md','CHANGELOG.md','NOTICE.md','SECURITY.md','dependencies.lock.json') | ForEach-Object {
             if (Test-Path $_) { Copy-Item $_ -Destination $stage -Recurse -Force }
@@ -25,8 +25,8 @@ jobs:
           Get-ChildItem $stage -File -Recurse | Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($stage, $_.Path).Replace('\','/'))" } |
             Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding utf8
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/abfrl-ssas-healthcheck-$version.zip" -Force
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/ssas-healthcheck-$version.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: abfrl-ssas-healthcheck
+          name: ssas-healthcheck
           path: dist/*.zip

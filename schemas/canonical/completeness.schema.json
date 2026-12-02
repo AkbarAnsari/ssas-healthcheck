@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/completeness.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/completeness.schema.json",
   "title": "EvidenceCompleteness",
   "type": "object",
   "required": ["CompletenessSchemaVersion", "RunId", "Status", "ManifestVerified", "Servers"],

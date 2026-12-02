@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/windows-deep-dive-perfmon.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/windows-deep-dive-perfmon.schema.json",
   "title": "Bounded Deep Dive Windows performance counter evidence",
   "type": "object",
   "required": [
@@ -29,7 +29,7 @@
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "const": "Direct" },
     "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
-    "CollectorName": { "const": "Get-ABFRLWindowsDeepDivePerfMonEvidence" },
+    "CollectorName": { "const": "Get-SsasHealthWindowsDeepDivePerfMonEvidence" },
     "StartedAtUtc": { "type": "string", "format": "date-time" },
     "EndedAtUtc": { "type": "string", "format": "date-time" },
     "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 300 },

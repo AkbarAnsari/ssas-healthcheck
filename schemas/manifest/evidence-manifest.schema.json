@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/manifest/evidence-manifest.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/manifest/evidence-manifest.schema.json",
   "title": "EvidenceManifest",
   "type": "object",
   "required": ["ManifestVersion", "RunId", "ArtifactCount", "Artifacts"],

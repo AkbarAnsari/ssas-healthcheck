@@ -61,7 +61,7 @@ foreach ($server in $inventory) {
         CollectedAtUtc = $capturedAtUtc; Volumes = @(@{ DeviceID = 'S:' }); PageFiles = @(); Status = 'Succeeded'
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'storage-config.json') -Encoding utf8
     [ordered]@{
-        CollectorName = 'Get-ABFRLWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        CollectorName = 'Get-SsasHealthWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
         RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
         CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
         Components = @($components); HostConfigPath = (Join-Path $hostPath 'host-config.json')
@@ -92,7 +92,7 @@ foreach ($server in $inventory) {
         }
     }
     [ordered]@{
-        CollectorName = 'Get-ABFRLSSASDmvEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        CollectorName = 'Get-SsasHealthSSASDmvEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
         RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
         CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
         Rowsets = @($rowsetResults); OutputPath = $dmvPath
@@ -168,7 +168,7 @@ foreach ($server in $inventory) {
     }
 }
 
-$modulePath = Join-Path $PSScriptRoot '../src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1'
+$modulePath = Join-Path $PSScriptRoot '../src/SSAS.HealthCheck/SSAS.HealthCheck.psd1'
 Import-Module $modulePath -Force
-New-ABFRLEvidenceManifest -PackageRoot $root -RunId $runId | Out-Null
+New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $runId | Out-Null
 Write-Output "Synthetic package created at $root"

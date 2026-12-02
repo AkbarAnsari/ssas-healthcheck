@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/findings.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/findings.schema.json",
   "title": "Evidence-linked assessment findings",
   "type": "object",
   "required": ["FindingSchemaVersion", "RunId", "Findings"],

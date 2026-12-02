@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Renamed the module, commands, schemas, packaging, and examples to customer-neutral identifiers. Existing scripts must use the new names, and packages with previous collector identifiers require new collection; raw evidence must not be rewritten.
+
 ## 0.1.0 - 2026-11-26
 
 - Added Phase 0 package contracts, safety documentation, module/test foundation, and Windows CI.

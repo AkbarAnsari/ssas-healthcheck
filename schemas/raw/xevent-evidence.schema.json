@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/xevent-evidence.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/xevent-evidence.schema.json",
   "title": "Metadata-only XEvents capture",
   "type": "object",
   "required": [
@@ -35,8 +35,8 @@
     "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "CollectorName": {
       "enum": [
-        "Get-ABFRLSSASXEventEvidence",
-        "Get-ABFRLSqlServerXEventEvidence"
+        "Get-SsasHealthSSASXEventEvidence",
+        "Get-SsasHealthSqlServerXEventEvidence"
       ]
     },
     "StartedAtUtc": { "type": "string", "format": "date-time" },
@@ -58,7 +58,7 @@
       "if": { "properties": { "Engine": { "const": "SSAS" } } },
       "then": {
         "properties": {
-          "CollectorName": { "const": "Get-ABFRLSSASXEventEvidence" },
+          "CollectorName": { "const": "Get-SsasHealthSSASXEventEvidence" },
           "Events": {
             "items": {
               "type": "object",
@@ -77,7 +77,7 @@
       "if": { "properties": { "Engine": { "const": "SqlServer" } } },
       "then": {
         "properties": {
-          "CollectorName": { "const": "Get-ABFRLSqlServerXEventEvidence" },
+          "CollectorName": { "const": "Get-SsasHealthSqlServerXEventEvidence" },
           "Events": {
             "items": {
               "type": "object",

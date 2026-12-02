@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/estate-run-state.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/estate-run-state.schema.json",
   "title": "Estate baseline resume state",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "InventorySha256", "RulesSha256", "Status", "CreatedAtUtc", "UpdatedAtUtc", "Servers"],

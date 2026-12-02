@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/canonical-evidence.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/canonical-evidence.schema.json",
   "title": "CanonicalEvidence",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "Evidence"],

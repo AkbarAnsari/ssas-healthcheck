@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/assessment-log.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/assessment-log.schema.json",
   "title": "Assessment JSONL record",
   "type": "object",
   "required": ["SchemaVersion", "TimestampUtc", "RunId", "Event", "Status"],

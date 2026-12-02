@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/recommendations.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/recommendations.schema.json",
   "title": "Human-review recommendations",
   "type": "object",
   "required": ["RecommendationSchemaVersion", "RunId", "Recommendations"],

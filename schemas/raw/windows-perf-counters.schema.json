@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/windows-perf-counters.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/windows-perf-counters.schema.json",
   "title": "Reviewed Windows performance counter catalog",
   "type": "object",
   "required": ["QueryLibraryVersion", "Provider", "SamplingMode", "Counters"],

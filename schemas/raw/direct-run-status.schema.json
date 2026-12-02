@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/direct-run-status.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/direct-run-status.schema.json",
   "title": "Direct collection run status",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "StartedAtUtc", "EndedAtUtc", "Status", "Collectors"],

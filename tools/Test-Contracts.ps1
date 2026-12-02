@@ -29,14 +29,14 @@ if (@($rules.Rules | Where-Object { $_.PSObject.Properties.Name -contains 'Fix' 
     throw 'Rule definitions must not contain executable properties.'
 }
 
-$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "abfrl-contracts-$([guid]::NewGuid().ToString('N'))"
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "ssas-healthcheck-contracts-$([guid]::NewGuid().ToString('N'))"
 try {
-    $modulePath = Join-Path $PSScriptRoot '../src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1'
+    $modulePath = Join-Path $PSScriptRoot '../src/SSAS.HealthCheck/SSAS.HealthCheck.psd1'
     Import-Module $modulePath -Force
     & (Join-Path $PSScriptRoot 'New-SyntheticEvidence.ps1') -OutputRoot $tempRoot | Out-Null
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'package.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/package.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'manifest.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/manifest/evidence-manifest.schema.json') -ErrorAction Stop
-    $null = Invoke-ABFRLBaseline -PackageRoot $tempRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+    $null = Invoke-SsasHealthBaseline -PackageRoot $tempRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/canonical-evidence.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/canonical-evidence.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/completeness.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/completeness.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/triage.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/triage.schema.json') -ErrorAction Stop

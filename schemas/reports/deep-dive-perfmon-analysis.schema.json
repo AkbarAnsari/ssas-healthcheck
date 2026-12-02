@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/reports/deep-dive-perfmon-analysis.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/reports/deep-dive-perfmon-analysis.schema.json",
   "title": "Descriptive Deep Dive PerfMon analysis",
   "type": "object",
   "required": ["ReportSchemaVersion", "RunId", "Scope", "Interpretation", "CorrelationPolicy", "CaptureCount", "Captures"],

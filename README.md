@@ -1,4 +1,4 @@
-# ABFRL SSAS Health Check
+# SSAS Health Check
 
 Private PowerShell-led toolkit for read-only SSAS estate assessment. This repository currently provides the evidence-package foundation, an offline two-server pilot using synthetic on-premises and Azure VM examples, and bounded read-only SSAS, Windows, and optional SQL Agent collectors. It does not modify SSAS, Windows, Azure, models, or SQL Agent.
 
@@ -13,26 +13,28 @@ Private PowerShell-led toolkit for read-only SSAS estate assessment. This reposi
 
 ```powershell
 pwsh -NoProfile -File .\tools\New-SyntheticEvidence.ps1 -OutputRoot .\out\EvidencePack
-Import-Module .\src\ABFRL.SSAS.HealthCheck\ABFRL.SSAS.HealthCheck.psd1 -Force
-Invoke-ABFRLBaseline -PackageRoot .\out\EvidencePack -RulesPath .\config\rules\baseline.json
+Import-Module .\src\SSAS.HealthCheck\SSAS.HealthCheck.psd1 -Force
+Invoke-SsasHealthBaseline -PackageRoot .\out\EvidencePack -RulesPath .\config\rules\baseline.json
 ```
 
 The package is validated, hashed, normalized, scored against data-only reviewed rules, and rendered into CSV/JSON/HTML reports under `out\EvidencePack\reports`. Synthetic identifiers and measurements are illustrative only. Generate the example locally; generated evidence is not checked in.
+
+The module and its public commands now use the generic `SSAS.HealthCheck` and `SsasHealth` names. This is a breaking rename: update existing scripts and module paths. Evidence packages containing collector names from the earlier customer-specific release do not match the current collector schemas; preserve the original evidence and collect a new package with this version.
 
 ## Customer offline export/import
 
 Stage approved read-only outputs under `runs/<RunId>/<ServerId>/...` and prepare `inventory.csv`. Seal and verify the package from a trusted toolkit copy:
 
 ```powershell
-Import-Module .\src\ABFRL.SSAS.HealthCheck\ABFRL.SSAS.HealthCheck.psd1 -Force
-New-ABFRLOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv -WhatIf
-New-ABFRLOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv
-Import-ABFRLOfflineEvidence -PackageRoot .\EvidencePack
-Test-ABFRLEvidenceCompleteness -PackageRoot .\EvidencePack
-Test-ABFRLEvidenceFreshness -PackageRoot .\EvidencePack -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
+Import-Module .\src\SSAS.HealthCheck\SSAS.HealthCheck.psd1 -Force
+New-SsasHealthOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv -WhatIf
+New-SsasHealthOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01 -InventoryPath .\inventory.csv
+Import-SsasHealthOfflineEvidence -PackageRoot .\EvidencePack
+Test-SsasHealthEvidenceCompleteness -PackageRoot .\EvidencePack
+Test-SsasHealthEvidenceFreshness -PackageRoot .\EvidencePack -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
 ```
 
-The exporter wrapper validates inventory identifiers, refuses to overwrite package files, writes `OfflineExport` metadata, creates a SHA-256 manifest, then verifies it. `Import-ABFRLOfflineEvidenceArchive` accepts ZIP only, validates entries and expansion limits, stages them in quarantine, and verifies the extracted package; it does not execute imported scripts or XMLA. Directory import validates evidence in place and never modifies raw files. Do not include credentials or unapproved sensitive content.
+The exporter wrapper validates inventory identifiers, refuses to overwrite package files, writes `OfflineExport` metadata, creates a SHA-256 manifest, then verifies it. `Import-SsasHealthOfflineEvidenceArchive` accepts ZIP only, validates entries and expansion limits, stages them in quarantine, and verifies the extracted package; it does not execute imported scripts or XMLA. Directory import validates evidence in place and never modifies raw files. Do not include credentials or unapproved sensitive content.
 
 Freshness thresholds are caller-supplied policy, not toolkit defaults. The separate report uses only recognized, explicit collector timestamps; missing or legacy timestamps are `Unknown`, and freshness does not alter completeness, triage labels, or health scores.
 
@@ -41,7 +43,7 @@ Freshness thresholds are caller-supplied policy, not toolkit defaults. The separ
 After customer approval and installing an approved Microsoft SqlServer module, the collector discovers rowset support before querying its fixed DMV allowlist. It runs `TMSCHEMA_*` rowsets in each discovered catalog's database context, redacts sensitive fields before persisting responses, and writes raw XML plus normalized JSON/CSV into the run package. This command has **not** been run against a live server here.
 
 ```powershell
-Get-ABFRLSSASDmvEvidence `
+Get-SsasHealthSSASDmvEvidence `
   -Server 'approved-ssas-host\TABULAR' `
   -ServerId 'INVENTORY-ID' `
   -InstanceId 'INVENTORY-ID\TABULAR' `
@@ -57,7 +59,7 @@ Remove `-WhatIf` only after review/approval and confirming the endpoint and read
 The Windows host collector reads a fixed allowlist of CIM classes. It omits service account names, domains, IP/MAC addresses, and credentials from saved output. Local example:
 
 ```powershell
-Get-ABFRLWindowsHostEvidence `
+Get-SsasHealthWindowsHostEvidence `
   -ComputerName . `
   -ServerId 'INVENTORY-ID' `
   -InstanceId 'INVENTORY-ID\TABULAR' `
@@ -75,7 +77,7 @@ The direct runner coordinates the SSAS DMV, Windows host, and one-second Windows
 The performance collector uses fixed English counter paths for processor, memory, system queue, and physical disks. Windows editions or locales that do not expose one of the paths will report that counter as failed; the others continue. Remote `Get-Counter` uses the current Windows identity.
 
 ```powershell
-Invoke-ABFRLDirectBaseline `
+Invoke-SsasHealthDirectBaseline `
   -Server 'approved-ssas-host\TABULAR' `
   -ComputerName 'approved-windows-host' `
   -ServerId 'INVENTORY-ID' `
@@ -93,10 +95,10 @@ To opt into bounded high-resolution sampling, add `-ApproveDeepDivePerfMon` and 
 
 ## Estate baseline and resume
 
-`Invoke-ABFRLEstateBaseline` runs the same collectors sequentially for each row in an estate inventory, then creates one manifest and assessment for the combined package. In addition to the baseline inventory columns, the CSV must include `HostName` and `SSASInstance`; optional `SqlAgentServer` explicitly selects a SQL Server Database Engine target for SQL Agent collection and, with XEvents approval, for SQL Server XEvents. AzureVM rows can also collect Azure VM/Monitor evidence when the inventory includes an `AzureResourceId` column and the caller supplies `-ApproveAzureEvidence` plus an in-memory SecureString token. Azure read requests run only for AzureVM rows, and the token is not written to the inventory, checkpoint, status, or evidence. Credentials are supplied as in-memory parameters and are never written to the inventory or checkpoint.
+`Invoke-SsasHealthEstateBaseline` runs the same collectors sequentially for each row in an estate inventory, then creates one manifest and assessment for the combined package. In addition to the baseline inventory columns, the CSV must include `HostName` and `SSASInstance`; optional `SqlAgentServer` explicitly selects a SQL Server Database Engine target for SQL Agent collection and, with XEvents approval, for SQL Server XEvents. AzureVM rows can also collect Azure VM/Monitor evidence when the inventory includes an `AzureResourceId` column and the caller supplies `-ApproveAzureEvidence` plus an in-memory SecureString token. Azure read requests run only for AzureVM rows, and the token is not written to the inventory, checkpoint, status, or evidence. Credentials are supplied as in-memory parameters and are never written to the inventory or checkpoint.
 
 ```powershell
-Invoke-ABFRLEstateBaseline `
+Invoke-SsasHealthEstateBaseline `
   -InventoryPath .\estate.csv `
   -RunId assessment-2026-01 `
   -PackageRoot .\out\assessment-2026-01 `
@@ -107,7 +109,7 @@ Invoke-ABFRLEstateBaseline `
 The package must be new or empty for a new run. Resume by rerunning the same command with `-Resume`; the checkpoint binds the run to the RunId, inventory and rules hashes, and server set. Previously successful servers are skipped only when every recorded artifact still matches its path, size, and SHA-256. Failed or partial server output is retried only after its recorded snapshot verifies; the existing manifest commitment is verified, reopened for collection, and regenerated after retry. Unexpected files in an interrupted in-progress server tree cause a safe rejection for operator review. `logs/estate-state.json` stores operational state and is not included in the evidence manifest. An exclusive lock prevents concurrent runs, and the operating system releases it if the process exits.
 
 ```powershell
-Invoke-ABFRLEstateBaseline `
+Invoke-SsasHealthEstateBaseline `
   -InventoryPath .\estate.csv `
   -RunId assessment-2026-01 `
   -PackageRoot .\out\assessment-2026-01 `
@@ -125,7 +127,7 @@ For approved AzureVM rows, add `-ApproveAzureEvidence -AzureAccessToken $token`;
 When the SQL Server Database Engine hosting SQL Agent is explicitly known and approved, the direct runner can query the fixed `msdb` read-only query set:
 
 ```powershell
-Get-ABFRLSqlAgentEvidence `
+Get-SsasHealthSqlAgentEvidence `
   -SqlServerInstance 'approved-sql-host\ENGINE' `
   -ServerId 'INVENTORY-ID' `
   -InstanceId 'INVENTORY-ID\TABULAR' `
@@ -145,7 +147,7 @@ The SSAS collector subscribes only to `AuditServerStartsAndStops` and stores eve
 ## Reports and triage
 
 ```powershell
-Invoke-ABFRLBaseline -PackageRoot .\EvidencePack -RulesPath .\config\rules\baseline.json
+Invoke-SsasHealthBaseline -PackageRoot .\EvidencePack -RulesPath .\config\rules\baseline.json
 ```
 
 Reports are derived from verified package evidence and `normalized/1.0.0`, and include an assessment summary, triage register, evidence index, finding and recommendation registers, and HTML review pack. Findings are generated only for failed declarative rules and retain their EvidenceIds. Recommendations are static, non-executable review guidance with human-review-required status; no remediation is run. Multi-server packages also receive a descriptive estate comparison in JSON, CSV, and HTML under `reports/estate-comparison.*`; it compares available host capacity and model-inventory counts, preserves missing values as unavailable, and does not infer health or make recommendations. Missing baseline evidence forces `Incomplete`; a report is not a certification or remediation instruction. A CSA must review candidate statuses and conclusions.

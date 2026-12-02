@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/dmv-rowsets.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/dmv-rowsets.schema.json",
   "title": "ReviewedSSASDmvQueryCatalog",
   "type": "object",
   "required": ["QueryLibraryVersion", "DiscoveryQuery", "Rowsets"],

@@ -1,0 +1,39 @@
+@{
+    RootModule        = 'SSAS.HealthCheck.psm1'
+    ModuleVersion     = '0.1.0'
+    GUID              = 'a54d8eaf-a762-43a6-8886-7d88e0b34e7d'
+    Author            = 'SSAS Health Check contributors'
+    Description       = 'Read-only SSAS estate evidence packaging, validation, normalization, triage, and reporting.'
+    PowerShellVersion = '7.2'
+    FunctionsToExport = @(
+        'Import-SsasHealthOfflineEvidence',
+        'Import-SsasHealthOfflineEvidenceArchive',
+        'New-SsasHealthOfflineEvidencePackage',
+        'New-SsasHealthEvidenceManifest',
+        'Test-SsasHealthEvidenceCompleteness',
+        'Test-SsasHealthEvidenceFreshness',
+        'ConvertTo-SsasHealthCanonicalEvidence',
+        'Invoke-SsasHealthRuleEvaluation',
+        'Get-SsasHealthTriageStatus',
+        'Publish-SsasHealthHealthReport',
+        'Invoke-SsasHealthBaseline',
+        'Invoke-SsasHealthDirectBaseline',
+        'Invoke-SsasHealthEstateBaseline',
+        'Get-SsasHealthSSASDmvEvidence',
+        'Get-SsasHealthWindowsHostEvidence',
+        'Get-SsasHealthWindowsPerfCounterEvidence',
+        'Get-SsasHealthWindowsDeepDivePerfMonEvidence',
+        'Get-SsasHealthSSASXEventEvidence',
+        'Get-SsasHealthSqlServerXEventEvidence',
+        'Get-SsasHealthSqlAgentEvidence',
+        'Get-SsasHealthAzureVMEvidence'
+    )
+    CmdletsToExport   = @()
+    VariablesToExport = @()
+    AliasesToExport   = @()
+    PrivateData       = @{
+        PSData = @{
+            Tags = @('SSAS', 'Assessment', 'Evidence', 'ReadOnly')
+        }
+    }
+}

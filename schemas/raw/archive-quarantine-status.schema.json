@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/raw/archive-quarantine-status.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/archive-quarantine-status.schema.json",
   "title": "Archive quarantine status",
   "type": "object",
   "required": ["SchemaVersion", "Status", "ArchiveFileName", "ArchiveSha256", "VerifiedArtifactCount", "VerifiedAtUtc", "ErrorCode", "ExecutedContent"],

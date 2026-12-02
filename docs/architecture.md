@@ -30,7 +30,7 @@ CSV / JSON / HTML reports (Deep Dive also verifies raw captures)
 
 ## Repository layout
 
-- `src/ABFRL.SSAS.HealthCheck/Public/` contains the module's collector, orchestration, ingestion, normalization, rule, triage, and reporting entry points; `Private/` contains shared implementation, including correlation.
+- `src/SSAS.HealthCheck/Public/` contains the module's collector, orchestration, ingestion, normalization, rule, triage, and reporting entry points; `Private/` contains shared implementation, including correlation.
 - `queries/`, `profiles/`, and `config/` hold reviewed query catalogs, an illustrative YAML profile, inventory templates, and declarative rule data. Neither example profile is currently loaded by the runtime.
 - `schemas/` holds versioned package, canonical, rule, raw-evidence, and report contracts. `tests/` contains unit, safety, contract, and synthetic golden-evidence tests alongside existing integration tests.
 - `docs/`, `tools/`, and `.github/workflows/` hold operational guidance, local checks, and Windows CI.

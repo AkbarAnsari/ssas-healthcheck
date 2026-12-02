@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://abfrl.invalid/schemas/canonical/evidence-freshness.schema.json",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/evidence-freshness.schema.json",
   "title": "Evidence freshness assessment",
   "type": "object",
   "required": ["SchemaVersion", "RunId", "Status", "EvaluatedAtUtc", "MaximumAgeMinutes", "MaximumClockSkewMinutes", "Artifacts"],

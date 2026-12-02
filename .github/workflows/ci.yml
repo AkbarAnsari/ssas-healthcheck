@@ -21,8 +21,8 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          Import-Module ./src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1 -Force
-          $null = Get-Command -Module ABFRL.SSAS.HealthCheck
+          Import-Module ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1 -Force
+          $null = Get-Command -Module SSAS.HealthCheck
           Get-ChildItem ./src,./tests,./tools -Filter *.ps1 -Recurse | ForEach-Object {
             $tokens = $null
             $parseErrors = $null
@@ -53,7 +53,7 @@ jobs:
         shell: pwsh
         run: |
           ./tools/New-SyntheticEvidence.ps1 -OutputRoot ./out/EvidencePack
-          Import-Module ./src/ABFRL.SSAS.HealthCheck/ABFRL.SSAS.HealthCheck.psd1 -Force
-          $result = Invoke-ABFRLBaseline -PackageRoot ./out/EvidencePack -RulesPath ./config/rules/baseline.json
+          Import-Module ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1 -Force
+          $result = Invoke-SsasHealthBaseline -PackageRoot ./out/EvidencePack -RulesPath ./config/rules/baseline.json
           if ($result.Status -ne 'Succeeded') { throw "Synthetic baseline returned $($result.Status)" }
           if (-not (Test-Path ./out/EvidencePack/reports/assessment-review.html)) { throw 'HTML report missing.' }
