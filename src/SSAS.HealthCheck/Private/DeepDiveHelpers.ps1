@@ -1,4 +1,5 @@
 function Wait-SsasHealthDeepDiveInterval {
+    # Wait cooperatively between synchronous samples; cancellation never interrupts an active query.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

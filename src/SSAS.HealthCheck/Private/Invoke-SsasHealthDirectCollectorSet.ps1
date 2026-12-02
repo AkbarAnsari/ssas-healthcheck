@@ -1,4 +1,12 @@
 function Invoke-SsasHealthDirectCollectorSet {
+    <#
+    .SYNOPSIS
+    Coordinates the approved collector sequence for one explicit server.
+    .DESCRIPTION
+    Runners validate targets, approval switches, and ShouldProcess first.
+    Isolated collector failures produce sanitized outcomes, never implicit success;
+    credentials are passed only in memory to their intended collector.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

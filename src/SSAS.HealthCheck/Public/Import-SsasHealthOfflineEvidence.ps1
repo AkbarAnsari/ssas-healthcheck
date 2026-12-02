@@ -7,6 +7,13 @@ function Import-SsasHealthOfflineEvidence {
     Reads package metadata and validates manifest paths and SHA-256 hashes.
     Imported evidence remains in place and is never executed or modified.
 
+    .OUTPUTS
+    PSCustomObject describing the verified run and artifact count.
+
+    .NOTES
+    Privacy, schema, identity, status, size and hash failures throw. Success
+    validates the package, not its required evidence completeness or health.
+
     .PARAMETER PackageRoot
     Path to an extracted evidence package directory.
 

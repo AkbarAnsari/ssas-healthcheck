@@ -4,10 +4,17 @@ function Invoke-SsasHealthDirectBaseline {
     Collects the current read-only SSAS and Windows baseline for one server.
 
     .DESCRIPTION
-    runs read-only SSAS, Windows, and optional SQL Agent collectors sequentially,
+    Runs read-only SSAS, Windows, and optional SQL Agent collectors sequentially,
     with Azure VM and Monitor evidence available only through explicit opt-in.
     It seals their outputs as a Direct evidence package and processes the package
     through the offline baseline pipeline. It does not resume a previous run.
+
+    .OUTPUTS
+    PSCustomObject with aggregate collection status and the offline assessment.
+
+    .NOTES
+    Only separately approved XEvents opts into temporary engine mutation.
+    Invalid input/sealing fails closed; required collector failure is not Healthy.
 
     .PARAMETER Server
     Explicit SSAS server or named instance passed to Invoke-ASCmd.
@@ -91,7 +98,7 @@ function Invoke-SsasHealthDirectBaseline {
     Invoke-SsasHealthDirectBaseline -Server 'approved-host\TABULAR' -ComputerName 'approved-host' -ServerId 'HOST-01' -InstanceId 'HOST-01\TABULAR' -Platform OnPremises -RunId assessment-001 -PackageRoot .\out\assessment-001 -RulesPath .\config\rules\baseline.json -WhatIf
 
     .EXAMPLE
-    Invoke-SsasHealthDirectBaseline -Server 'approved-host\TABULAR' -ComputerName 'approved-host' -ServerId 'AZ-01' -InstanceId 'AZ-01\TABULAR' -Platform AzureVM -RunId azure-001 -PackageRoot .\out\azure-001 -AzureResourceId $resourceId -AzureAccessToken $token -ApproveAzureEvidence -RulesPath .\config\rules\baseline.json
+    Invoke-SsasHealthDirectBaseline -Server 'synthetic.example.invalid\TABULAR' -ComputerName 'synthetic.example.invalid' -ServerId 'AZ-01' -InstanceId instance-0001 -Platform AzureVM -RunId azure-001 -PackageRoot .\out\azure-001 -AzureResourceId $resourceId -AzureAccessToken $token -ApproveAzureEvidence -RulesPath .\config\rules\baseline.json -WhatIf
     #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Medium')]
     param(

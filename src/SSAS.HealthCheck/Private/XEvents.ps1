@@ -1,4 +1,5 @@
 function Get-SsasHealthXEventCapturePath {
+    # Bind a bounded output to validated run/server/engine identity and prevent overwriting captures.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -79,6 +80,7 @@ function Get-SsasHealthXEventCapturePath {
 }
 
 function Wait-SsasHealthXEventCaptureDuration {
+    # Observe cancellation during the capture wait; in-flight engine requests remain synchronous.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -101,6 +103,7 @@ function Wait-SsasHealthXEventCaptureDuration {
 }
 
 function ConvertTo-SsasHealthXEventXmlDocument {
+    # Parse engine XML as data with DTD/external resolution disabled; never execute its contents.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -135,6 +138,7 @@ function ConvertTo-SsasHealthXEventXmlDocument {
 }
 
 function Get-SsasHealthXEventXmlValue {
+    # Read one XML field; structural validation remains with the owning parser.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -152,6 +156,7 @@ function Get-SsasHealthXEventXmlValue {
 }
 
 function ConvertFrom-SsasHealthSSASXEventRow {
+    # Keep only owned-session event names/timestamps and reject unapproved event metadata.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -210,6 +215,7 @@ function ConvertFrom-SsasHealthSSASXEventRow {
 }
 
 function Get-SsasHealthSqlXEventDataValue {
+    # Select a single SQL event data value/text without copying arbitrary actions or payloads.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -242,6 +248,7 @@ function Get-SsasHealthSqlXEventDataValue {
 }
 
 function ConvertFrom-SsasHealthSqlXEventTarget {
+    # Project approved wait fields while retaining explicit truncation/loss accounting.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -340,6 +347,7 @@ function ConvertFrom-SsasHealthSqlXEventTarget {
 }
 
 function Write-SsasHealthXEventEvidence {
+    # Schema/size-check staged metadata before atomic publication; this never creates engine sessions.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

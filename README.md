@@ -1,12 +1,16 @@
 # SSAS Health Check
 
-Private PowerShell-led toolkit for read-only SSAS estate assessment. This repository currently provides the evidence-package foundation, an offline two-server pilot using synthetic on-premises and Azure VM examples, and bounded read-only SSAS, Windows, and optional SQL Agent collectors. It does not modify SSAS, Windows, Azure, models, or SQL Agent.
+PowerShell-led toolkit for evidence collection and conservative, evidence-coverage assessment. Baseline collectors are read-only; separately opted-in XEvents create and remove temporary engine instrumentation. Neither baseline nor optional captures perform remediation, processing, service restarts, cache clearing, model edits, or SQL Agent changes.
+
+**Offline review candidate only. Customer handover and live execution remain blocked pending independent review, repository-owner licensing approval, and customer authorization.** No production, 17-server, Deep Dive, or operational acceptance is implied by this repository or passing synthetic tests.
+
+Start with [HOW TO USE](docs/HOW_TO_USE.md) and [PACKAGE GUIDE](docs/PACKAGE_GUIDE.md). They distinguish the repository from the allowlisted customer/CSA bundle and explain checksum verification, approved scope, tests, and current limitations.
 
 ## Requirements
 
 - PowerShell 7.2 or later.
-- Pester 5 and PSScriptAnalyzer to run the test and lint suites.
-- SSAS DMV and SQL Agent collection require an approved Microsoft SqlServer PowerShell module with `Invoke-ASCmd` and/or `Invoke-Sqlcmd` available. Tests and CI do not contact a server.
+- Pester 5.7.1 and PSScriptAnalyzer 1.24.0 to run the test and lint suites; exact pins are in `dependencies.lock.json`.
+- SSAS DMV and SQL Agent collection require an approved Microsoft SqlServer PowerShell module with `Invoke-ASCmd` and/or `Invoke-Sqlcmd` available. No live-compatible version is pinned/certified here: customer/CSA approval and representative lab validation are prerequisites. Tests and CI do not contact a server.
 - Azure VM/Monitor evidence is available through explicit, resource-bound read-only opt-in in both one-server and estate runners. SSAS and SQL Server XEvents are available only through explicit bounded opt-in; monitoring-pack generation remains pending format clarification. Deep Dive PerfMon is also available only through explicit bounded opt-in.
 
 ## Quick start: synthetic offline pilot
@@ -34,7 +38,7 @@ Test-SsasHealthEvidenceCompleteness -PackageRoot .\EvidencePack
 Test-SsasHealthEvidenceFreshness -PackageRoot .\EvidencePack -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
 ```
 
-The exporter wrapper validates inventory identifiers, refuses to overwrite package files, writes `OfflineExport` metadata, creates a SHA-256 manifest, then verifies it. `Import-SsasHealthOfflineEvidenceArchive` accepts ZIP only, validates entries and expansion limits, stages them in quarantine, and verifies the extracted package; it does not execute imported scripts or XMLA. Directory import validates evidence in place and never modifies raw files. Do not include credentials or unapproved sensitive content.
+The exporter wrapper validates identifiers and the privacy allowlist, refuses to overwrite package files, writes `OfflineExport` metadata, creates a SHA-256 manifest, then verifies it. Its separate source CSV must contain only `ServerId`, `InstanceId`, and `Platform`; the package copy uses opaque instance aliases. An existing package-root inventory must already be sanitized and is not rewritten. Artifact identities must match the package aliases. This is not a collector for arbitrary exports. `Import-SsasHealthOfflineEvidenceArchive` accepts ZIP only, validates entries and expansion limits, stages them in quarantine, and verifies the extracted package; it does not execute imported scripts or XMLA. Directory import validates evidence in place and never modifies raw files. Do not include credentials or unapproved sensitive content.
 
 Freshness thresholds are caller-supplied policy, not toolkit defaults. The separate report uses only recognized, explicit collector timestamps; missing or legacy timestamps are `Unknown`, and freshness does not alter completeness, triage labels, or health scores.
 
@@ -136,7 +140,7 @@ Get-SsasHealthSqlAgentEvidence `
   -WhatIf
 ```
 
-In the direct runner, use `-SqlAgentServer` instead. The collector records job names/enabled state, schedules, and latest outcome codes; it intentionally omits step commands, history messages, job-owner identities, and credentials. Query errors are isolated and reported by query ID and sanitized exception type. `-SqlAgentCredential` is an optional in-memory credential and is never serialized. No live SQL Server has been contacted during development.
+In the direct runner, use `-SqlAgentServer` instead. The collector records opaque job aliases/enabled state, schedules, and latest outcome codes; it intentionally omits job/category/schedule names, step commands, history messages, job-owner identities, and credentials. Query errors are isolated and reported by query ID and sanitized exception type. `-SqlAgentCredential` is an optional in-memory credential and is never serialized. No live SQL Server has been contacted during development.
 
 ### Optional SSAS and SQL Server XEvents
 
@@ -157,7 +161,7 @@ The JSON report also associates verified same-server XEvents captures and counts
 ## Current limitations
 
 - Direct SSAS DMV, Windows host, Windows performance counter, optional SQL Agent, explicitly approved Azure VM/Monitor, and explicitly approved metadata-only SSAS/SQL Server XEvents collectors are implemented, alongside one-server and estate-scale direct runners with checkpointed resume and an OfflineExport package sealer; Tabular model inventory is derived from the reviewed DMV rowsets.
-- Completeness uses the reviewed capabilities in `config/evidence-requirements.json`: `ssas/dmv`, `ssas/model`, and `host`; Azure VM entries also require `azure`. The model capability uses approved TMSCHEMA rowsets under `ssas/dmv`, not fabricated `ssas/model` raw files. Required evidence must have successful, validated collector outcomes; older offline exports without outcome metadata remain incomplete. See [the evidence contract](docs/adr/0005-evidence-contract-and-status.md).
+- Completeness uses the reviewed capabilities in `config/evidence-requirements.json`: `ssas/dmv`, `ssas/model`, and `host`; Azure VM entries also require `azure`. The model capability uses approved TMSCHEMA rowsets under `ssas/dmv`, not fabricated `ssas/model` raw files. Required evidence must have successful, validated collector outcomes; missing required privacy/outcome metadata causes rejection rather than success. See [the evidence contract](docs/adr/0005-evidence-contract-and-status.md).
 - Archive import supports ZIP only, with limits of 10,000 entries, 256 MiB per file, 1 GiB compressed and expanded total, and a 1,000:1 maximum entry compression ratio. Extracted packages and rejected content remain under quarantine for review.
 - Canonical parsing currently handles JSON, CSV, and XML. Tabular model inventory projects only selected model metadata; other artifact formats are indexed without parsing.
 - Monitoring-pack generation is pending the exact requested output format. XEvents and Deep Dive PerfMon analysis are descriptive only and do not infer thresholds or health conclusions.

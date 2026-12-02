@@ -1,4 +1,5 @@
 function Get-SsasHealthEstateServerArtifactSnapshot {
+    # Capture sorted path/size/hash state for one server only; reject linked evidence.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -51,6 +52,7 @@ function Get-SsasHealthEstateServerArtifactSnapshot {
 }
 
 function Assert-SsasHealthEstateServerArtifactSnapshot {
+    # Refuse resume/retry when any recorded server artifact has been added, removed, or changed.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -80,6 +82,7 @@ function Assert-SsasHealthEstateServerArtifactSnapshot {
 }
 
 function Write-SsasHealthEstateResumeState {
+    # Validate a temporary checkpoint before atomic replacement; raw evidence is not rewritten.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -107,6 +110,13 @@ function Write-SsasHealthEstateResumeState {
 }
 
 function Remove-SsasHealthEstateManifestSeal {
+    <#
+    .SYNOPSIS
+    Reopens package metadata for an already-approved verified estate retry.
+    .DESCRIPTION
+    The estate caller verifies the old seal and server snapshots first.
+    Only package metadata/manifest are replaced here; this is not raw-data repair.
+    #>
     [CmdletBinding(SupportsShouldProcess)]
     param(
         [Parameter(Mandatory)]

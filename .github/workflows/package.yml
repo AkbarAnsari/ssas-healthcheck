@@ -15,18 +15,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $module = Import-PowerShellDataFile ./src/SSAS.HealthCheck/SSAS.HealthCheck.psd1
-          $version = $module.ModuleVersion
-          $stage = Join-Path $PWD "dist/ssas-healthcheck-$version"
-          New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          @('src','tools','queries','profiles','schemas','config','docs','README.md','CHANGELOG.md','NOTICE.md','SECURITY.md','dependencies.lock.json') | ForEach-Object {
-            if (Test-Path $_) { Copy-Item $_ -Destination $stage -Recurse -Force }
-          }
-          Get-ChildItem $stage -File -Recurse | Get-FileHash -Algorithm SHA256 |
-            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $([IO.Path]::GetRelativePath($stage, $_.Path).Replace('\','/'))" } |
-            Set-Content (Join-Path $stage 'SHA256SUMS.txt') -Encoding utf8
-          Compress-Archive -Path "$stage/*" -DestinationPath "dist/ssas-healthcheck-$version.zip" -Force
+          ./tools/New-HandoverPackage.ps1 -OutputDirectory ./dist/handover-review
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ssas-healthcheck
-          path: dist/*.zip
+          name: ssas-healthcheck-offline-review
+          path: |
+            dist/handover-review/*.zip
+            dist/handover-review/*.zip.sha256
+          if-no-files-found: error

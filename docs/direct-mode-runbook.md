@@ -1,5 +1,11 @@
 # Direct-mode runbook
 
+**Reference for a future separately approved lab only. Current authorization is
+offline synthetic validation, not customer execution.** Read the
+[HOW-TO](HOW_TO_USE.md) and [package guide](PACKAGE_GUIDE.md) first. Live module
+compatibility, least privileges, owner redistribution permission, independent
+review and customer authorization must be established before removing WhatIf.
+
 The read-only SSAS DMV, Windows host, and Windows performance counter collectors can be coordinated for one server by `Invoke-SsasHealthDirectBaseline` or sequentially across an estate by `Invoke-SsasHealthEstateBaseline`. Optional SQL Agent collection is enabled only with an explicit `-SqlAgentServer` target. Azure VM/Monitor capture is available for AzureVM inventory rows in either runner, with explicit opt-in and resource-bound read access. SSAS and SQL Server XEvents are available only with explicit approval and engine targets. Do not use direct collection against production without explicit customer approval, a verified target, and least-privilege identities. The DMV, SQL Agent, and XEvents collectors require the approved Microsoft SqlServer PowerShell module and its `Invoke-ASCmd` and/or `Invoke-Sqlcmd` command.
 
 The runner accepts explicit SSAS and Windows targets, creates a new Direct package, invokes the DMV, Windows host, and one-second Windows performance counter collectors sequentially, optionally invokes bounded Deep Dive PerfMon capture and SQL Agent collection for a separate explicitly selected SQL Server instance, optionally reads Azure VM/Monitor evidence, seals and verifies the manifest, then runs the existing offline assessment. `-WhatIf` prevents package creation and collector calls. It does not overwrite or resume a package. Collector failures are returned in `collection-status.json` with sanitized exception types; collection continues to the other collectors. Missing or failed required evidence remains `Incomplete`/`Partial`; the runner does not label a package Healthy when required evidence is absent or invalid.
@@ -15,8 +21,7 @@ High-resolution sampling is opt-in. The `-ApproveDeepDivePerfMon` switch is an e
 Azure collection is available only for `Platform AzureVM`. Before use, verify each VM resource ID in the `AzureResourceId` inventory column and obtain a scoped read-only token for `https://management.azure.com/`. The resource ID must identify that inventory row's VM, with Azure's case-insensitive resource-ID comparison. Pass `-ApproveAzureEvidence` and the token as an in-memory SecureString to either direct runner; estate collection requires a valid resource ID and token for every AzureVM row before creating the package. Use `-WhatIf` first; each AzureVM row performs one Compute VM GET and up to seven fixed Monitor metrics GETs. Each REST request has a 30-second timeout, the metric window is limited to 24 hours at a fixed five-minute interval, and combined serialized evidence is capped at 8 MiB. Cancellation is checked between calls and estate servers but cannot interrupt an in-flight request. Existing evidence is never overwritten. OnPremises rows do not receive Azure requests even when Azure collection is approved for the estate.
 
 ```powershell
-$token = Get-Secret -Name 'AzureManagementToken' -AsPlainText |
-  ConvertTo-SecureString -AsPlainText -Force
+# Obtain $token as an in-memory SecureString through the approved secret mechanism.
 Invoke-SsasHealthDirectBaseline `
   -Server 'approved-ssas-host\TABULAR' `
   -ComputerName 'approved-windows-host' `
@@ -32,7 +37,7 @@ Invoke-SsasHealthDirectBaseline `
   -WhatIf
 ```
 
-Provide the token through an approved secret mechanism; do not put a literal token in shell history or scripts. In production, use `Get-Secret` or equivalent to create the in-memory SecureString. The code example uses placeholders only.
+Provide the token through an approved secret mechanism; do not put a literal token in shell history or scripts. No secret-store provider or token acquisition is included or approved by this package. The code example uses placeholders only.
 
 This collector has synthetic mocked tests only; no live Azure subscription was contacted during development.
 
@@ -49,7 +54,7 @@ Invoke-SsasHealthDirectBaseline `
   -ApproveDeepDivePerfMon `
   -DeepDiveDurationSeconds 30 `
   -DeepDiveSampleIntervalSeconds 1 `
-  -Confirm
+  -WhatIf
 ```
 
 `Get-Counter` uses the current Windows identity. A supplied cancellation token is observed between synchronous counter queries and during interval waits, but cannot interrupt an in-flight query. Cancellation or output validation failure prevents publishing the Deep Dive artifact; the surrounding direct package may remain unsealed and should be reviewed before retrying. This feature has synthetic mocked tests only; do not run it against production without explicit customer approval.
@@ -81,7 +86,16 @@ Duration is bounded to 1–300 seconds, output to 1 MiB, and each server call to
 
 The SSAS event allowlist is limited to `AuditServerStartsAndStops`; only the event name and UTC event timestamp are serialized. The SQL Server allowlist is `sqlos.wait_info` for waits of at least 1,000 ms; only wait type, duration, signal duration, opcode, and UTC timestamp are serialized. No actions are enabled. Raw target XML is parsed in memory, and query text, usernames, object names, server names, and credentials are not written to evidence. Output schemas and manifest hashes are checked as part of package validation. Zero events is a valid observation and does not imply a healthy server. XEvents have synthetic mocked tests only; no live SSAS or SQL Server target was contacted during development.
 
-The initial rowset catalog is at `queries/dmv/rowsets.json`. It includes catalog/property discovery plus session, connection, command, job, lock, transaction, object-memory, memory-grant, Tabular model/table/column/measure/partition/relationship/data-source, and calculation-dependency rowsets. Each advertised rowset is queried separately using generated `SELECT * FROM $SYSTEM.<allowlisted-rowset>` statements. TMSCHEMA rowsets run in each catalog's database context; catalog names are hashed for output-directory names. Raw response XML is retained before parsing; normalized JSON and CSV are written when parsing succeeds.
+The reviewed rowset catalog is at `queries/dmv/rowsets.json`; privacy policy
+`config/privacy/rowset-field-allowlists-v1.json` further restricts it. Only
+catalogs/properties and selected model/table/measure/partition/relationship
+fields are retained. Other catalogued rowsets are explicitly excluded, not
+queried merely because the server advertises them. SELECT projections use only
+validated policy columns; DISCOVER_PROPERTIES is filtered to reviewed names.
+Catalog names remain in memory for query selection and become opaque
+`catalog-####` aliases in evidence paths. XML is structurally minimized before
+being persisted as raw evidence, then projected to JSON/CSV. Unminimized source
+responses are not saved.
 
 `Get-SsasHealthWindowsHostEvidence` is also available for explicitly selected local or remote Windows hosts. It queries only the documented Win32 CIM classes and property allowlist; service account names, computer domains, IP addresses, and MAC addresses are not persisted. Required empty classes and CIM failures are visible in component statuses and make the overall result partial or failed. The initial implementation does not collect the active power plan or NUMA topology, and its time evidence is limited to Windows time-zone data and the W32Time service status. No live collection has been performed as part of this repository change.
 

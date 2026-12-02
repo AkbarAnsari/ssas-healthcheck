@@ -1,3 +1,10 @@
+<#
+.SYNOPSIS
+Compiles installed schemas and validates synthetic end-to-end assessment outputs.
+.DESCRIPTION
+Uses only local synthetic data, checks reviewed policy/catalog configuration,
+and removes its own temporary package. It never contacts infrastructure.
+#>
 $ErrorActionPreference = 'Stop'
 $schemaFiles = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../schemas') -Filter '*.json' -File -Recurse
 foreach ($file in $schemaFiles) {
@@ -21,6 +28,14 @@ $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/dmv/rowsets.
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/perf/windows-counters.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-perf-counters.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/sql-agent/query-catalog.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-query-catalog.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../config/evidence-requirements.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/evidence-requirements.schema.json') -ErrorAction Stop
+# Packaging/closure policy is source-only; the extracted customer bundle omits it.
+$packagingContract = Join-Path $PSScriptRoot '../config/packaging/customer-package.json'
+if (Test-Path -LiteralPath $packagingContract) {
+    if (-not (Test-Json -LiteralPath $packagingContract `
+            -SchemaFile (Join-Path $PSScriptRoot '../schemas/packaging/customer-package.schema.json') -ErrorAction Stop)) {
+        throw 'Customer package contract does not match its schema.'
+    }
+}
 $ids = @($rules.Rules | ForEach-Object RuleId)
 if ($ids.Count -ne (@($ids | Sort-Object -Unique)).Count) {
     throw 'Rule IDs must be unique.'

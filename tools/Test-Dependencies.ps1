@@ -1,3 +1,7 @@
+<#
+.SYNOPSIS
+Checks the installed runtime and exact test-tool pins without downloading code.
+#>
 $ErrorActionPreference = 'Stop'
 $lockPath = Join-Path $PSScriptRoot '../dependencies.lock.json'
 $lock = Get-Content -LiteralPath $lockPath -Raw | ConvertFrom-Json

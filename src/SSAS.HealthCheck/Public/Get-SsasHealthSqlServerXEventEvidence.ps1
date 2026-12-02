@@ -9,6 +9,16 @@ function Get-SsasHealthSqlServerXEventEvidence {
     events, writes only wait metadata, and stops and drops only the session
     created by this invocation.
 
+    .OUTPUTS
+    PSCustomObject describing the metadata-only capture result.
+
+    .NOTES
+    Creates temporary instrumentation on an explicit Database Engine target.
+    Separate approval/privileges are required; cleanup failures prevent output.
+
+    .EXAMPLE
+    Get-SsasHealthSqlServerXEventEvidence -SqlServerInstance synthetic.example.invalid -ServerId SYN-01 -InstanceId instance-0001 -RunId pilot-001 -OutputRoot .\EvidencePack -ApproveXEventCapture -WhatIf
+
     .PARAMETER ApproveXEventCapture
     Explicitly approves temporary SQL Server XEvents capture.
 

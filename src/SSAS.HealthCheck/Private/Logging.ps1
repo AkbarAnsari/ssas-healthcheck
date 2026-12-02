@@ -1,4 +1,5 @@
 function Write-SsasHealthAssessmentLog {
+    # Append only fixed lifecycle fields to a regular JSONL file; reject truncated records and links.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

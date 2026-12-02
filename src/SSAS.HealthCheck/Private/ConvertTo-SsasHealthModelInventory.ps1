@@ -1,4 +1,5 @@
 function Get-SsasHealthModelRowField {
+    # Read a selected DMV field from either dictionary or object row representations.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -22,6 +23,13 @@ function Get-SsasHealthModelRowField {
 }
 
 function ConvertTo-SsasHealthModelInventory {
+    <#
+    .SYNOPSIS
+    Derives limited model entities from same-server catalog-scoped canonical rowsets.
+    .DESCRIPTION
+    Callers supply verified canonical evidence. Stable IDs use server/catalog
+    aliases and engine references, not source names; malformed present rows throw.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

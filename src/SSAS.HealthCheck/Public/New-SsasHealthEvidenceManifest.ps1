@@ -9,6 +9,13 @@ function New-SsasHealthEvidenceManifest {
     reflects validated source outcomes; file existence alone is not success.
     Source artifacts are read only and are never rewritten.
 
+    .OUTPUTS
+    Manifest object containing artifact IDs, hashes, statuses and privacy results.
+
+    .NOTES
+    Use only at the trusted collection/sealing origin. Hashing changed evidence
+    cannot authenticate it; never reseal a suspect package to bypass a rejection.
+
     .PARAMETER PackageRoot
     Root directory of the evidence package.
 

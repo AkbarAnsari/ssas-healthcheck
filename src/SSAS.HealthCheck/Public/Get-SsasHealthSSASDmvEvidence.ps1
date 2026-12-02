@@ -6,8 +6,15 @@ function Get-SsasHealthSSASDmvEvidence {
     .DESCRIPTION
     Discovers supported schema rowsets before querying them. Unsupported
     optional rowsets are recorded as NotApplicable. Each query is generated
-    from a validated rowset name, and raw XML plus normalized JSON/CSV are
-    written beneath the run-owned evidence directory.
+    from validated policy columns and rowset names. XML is privacy-minimized
+    in memory before raw XML and JSON/CSV projections are persisted.
+
+    .OUTPUTS
+    PSCustomObject containing per-rowset outcomes and aggregate collection status.
+
+    .NOTES
+    Requires approved SqlServer module/permissions. Sensitive catalog names stay
+    in memory; failures are sanitized and cannot become successful evidence.
 
     .PARAMETER Server
     Explicit SSAS server or named instance passed to Invoke-ASCmd.

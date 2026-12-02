@@ -1,3 +1,4 @@
+# Only installed toolkit functions are loaded as code. Imported evidence is always data.
 $privateFunctions = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Private') -Filter '*.ps1' -File | Sort-Object Name
 foreach ($functionFile in $privateFunctions) {
     . $functionFile.FullName

@@ -8,6 +8,13 @@ function New-SsasHealthOfflineEvidencePackage {
     creates the SHA-256 manifest, and verifies the completed package. Source
     inventory and evidence files are read only and are never executed.
 
+    .OUTPUTS
+    PSCustomObject with sealing status, manifest hash and verified artifact count.
+
+    .NOTES
+    An external inventory produces a three-column aliased package copy.
+    Raw artifact identities must already match; arbitrary exports are not repaired.
+
     .PARAMETER PackageRoot
     Existing staging directory containing runs/<RunId>/<ServerId>/ evidence.
 

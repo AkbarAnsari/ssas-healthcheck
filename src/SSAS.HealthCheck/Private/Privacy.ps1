@@ -1,6 +1,7 @@
 ﻿$script:SsasHealthPrivacyPolicyBundle = $null
 
 function Get-SsasHealthPrivacyPolicy {
+    # Load and cache only schema-validated policy/allowlists with complete reviewed rowset coverage.
     [CmdletBinding()]
     param()
 
@@ -85,6 +86,7 @@ function Get-SsasHealthPrivacyPolicy {
 }
 
 function ConvertTo-SsasHealthOpaqueInstanceId {
+    # Preserve an explicit alias; single-server collectors otherwise use the local instance-0001 alias.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -99,6 +101,7 @@ function ConvertTo-SsasHealthOpaqueInstanceId {
 }
 
 function Get-SsasHealthPrivacyDetection {
+    # Emit detector identities, never matched sensitive text, for policy-defined content patterns.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -134,6 +137,7 @@ function Get-SsasHealthPrivacyDetection {
 }
 
 function Assert-SsasHealthPrivacyText {
+    # Reject detected content using safe field context; callers must sanitize artifact/field labels.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -158,6 +162,7 @@ function Assert-SsasHealthPrivacyText {
 }
 
 function Assert-SsasHealthPrivacyObject {
+    # Walk data values and keys recursively so nested sensitive fields cannot evade scanning.
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -203,6 +208,7 @@ function Assert-SsasHealthPrivacyObject {
 }
 
 function Assert-SsasHealthPrivacyOutputTree {
+    # Validate generated normalized/report/log data before declaring baseline completion.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -228,6 +234,7 @@ function Assert-SsasHealthPrivacyOutputTree {
 }
 
 function Get-SsasHealthAllowedDmvField {
+    # An unknown or ambiguous rowset has no permissive fallback; require exactly one policy entry.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -244,6 +251,13 @@ function Get-SsasHealthAllowedDmvField {
 }
 
 function Protect-SsasHealthDmvXml {
+    <#
+    .SYNOPSIS
+    Minimizes XMLA responses in memory before any evidence is written.
+    .DESCRIPTION
+    Removes unapproved fields/structure, aliases catalog names, and redacts
+    detected values. Returns safe XML and accounting; malformed input throws.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -399,6 +413,13 @@ function Protect-SsasHealthDmvXml {
 }
 
 function Assert-SsasHealthPrivacyEvidence {
+    <#
+    .SYNOPSIS
+    Rejects unsupported offline evidence paths, shapes, or sensitive content.
+    .DESCRIPTION
+    Validates by known artifact role, policy and schema; raw files are read-only.
+    Unknown fields/paths cannot be silently stripped from imported evidence.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

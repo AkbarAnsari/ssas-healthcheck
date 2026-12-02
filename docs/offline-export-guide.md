@@ -1,8 +1,12 @@
 # Offline evidence export and import
 
+See [HOW TO USE](HOW_TO_USE.md) for the blocked-release gate, trusted delivery,
+and synthetic validation. This wrapper seals compatible evidence; it does not
+collect or sanitize arbitrary third-party exports.
+
 1. Obtain customer approval for the specific servers, evidence types, and collection window.
-2. Place approved read-only outputs under `runs/<RunId>/<ServerId>/host`, `ssas/dmv`, `jobs`, `perf`, or `azure`. Include the original `host/collector-status.json` and `ssas/dmv/collector-status.json` outcome metadata alongside their payloads. SSAS model metadata is collected as DMV/TMSCHEMA XML under `ssas/dmv`; do not manufacture `ssas/model` files. AzureVM evidence uses `azure/vm-inventory.json` and `azure/monitor-metrics.json`, both with the versioned raw schemas. Packages without required outcome metadata remain incomplete; hashes verify integrity, not exporter authenticity. Packages with collector identifiers from the earlier customer-specific release do not match the current schemas: retain the original evidence unchanged and collect a new package with the current version.
-3. Prepare `inventory.csv` with unique safe `ServerId` values, non-empty `InstanceId` values, and `Platform` set to `OnPremises` or `AzureVM`.
+2. Place approved read-only outputs under `runs/<RunId>/<ServerId>/host`, `ssas/dmv`, `jobs`, `perf`, or `azure`. Include the original `host/collector-status.json` and `ssas/dmv/collector-status.json` outcome metadata alongside their payloads. SSAS model metadata is collected as DMV/TMSCHEMA XML under `ssas/dmv`; do not manufacture `ssas/model` files. AzureVM evidence uses `azure/vm-inventory.json` and `azure/monitor-metrics.json`, both with the versioned raw schemas. Missing required privacy/outcome metadata causes rejection; unsuccessful required sources cannot satisfy completeness. Hashes verify integrity, not exporter authenticity. Packages with collector identifiers from the earlier customer-specific release do not match the current schemas: retain the original evidence unchanged and collect a new package with the current version.
+3. Prepare a separate three-column inventory with unique opaque `ServerId`, non-empty `InstanceId`, and `Platform` set to `OnPremises` or `AzureVM`. The sealer creates an aliased package copy without changing the source CSV; raw artifacts must already use matching aliases. An existing package-root inventory must already contain opaque `instance-####` aliases and only these three columns. Do not copy the target-bearing operator estate inventory into evidence.
 4. From a trusted toolkit copy, create and verify the OfflineExport package:
 
    ```powershell

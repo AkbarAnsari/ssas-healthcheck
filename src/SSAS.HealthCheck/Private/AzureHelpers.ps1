@@ -1,4 +1,5 @@
 function Test-SsasHealthAzureVmResourceId {
+    # Accept only a Compute VM ARM path before constructing fixed read-only request URLs.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -16,6 +17,7 @@ function Test-SsasHealthAzureVmResourceId {
 }
 
 function Test-SsasHealthAzureMetricsWindow {
+    # Reject reversed, future-skewed, or overlong windows; callers decide how to surface false.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -32,6 +34,13 @@ function Test-SsasHealthAzureMetricsWindow {
 }
 
 function Assert-SsasHealthAzureEvidencePayload {
+    <#
+    .SYNOPSIS
+    Rejects Azure status claims that contradict the allowlisted values and samples.
+    .DESCRIPTION
+    Consumes schema-checked data, never API commands. Throws on inconsistent
+    VM values, metric identity, aggregation, failure records, or capture window.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

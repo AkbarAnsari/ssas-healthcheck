@@ -16,6 +16,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Get-SsasHealthRepositoryRoot {
+    # Resolve installed source rather than relying on the shell's working directory.
     [CmdletBinding()]
     param()
 
@@ -27,6 +28,7 @@ function Get-SsasHealthRepositoryRoot {
 }
 
 function Invoke-SsasHealthCheckedCommand {
+    # Add a passing check only when its action returns without a terminating validation error.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -47,6 +49,7 @@ function Invoke-SsasHealthCheckedCommand {
 }
 
 function Get-SsasHealthSemanticSnapshotHash {
+    # Exclude collection provenance only; retain server ownership, raw hashes and assessment semantics.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -90,6 +93,7 @@ function Get-SsasHealthSemanticSnapshotHash {
 }
 
 function ConvertTo-SsasHealthOrderedValue {
+    # Sort object keys for cross-runtime serialization without changing sequence order.
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -136,7 +140,7 @@ elseif (-not [string]::IsNullOrWhiteSpace($env:GITHUB_HEAD_REF)) {
 else {
     "detached-$($commitSha.Substring(0, 12))"
 }
-$outputFullPath = [System.IO.Path]::GetFullPath($OutputRoot)
+$outputFullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 $null = New-Item -ItemType Directory -Path $outputFullPath -Force -ErrorAction Stop
 $checks = [System.Collections.Generic.List[object]]::new()
 
@@ -233,30 +237,14 @@ $generatedFiles = @(Get-ChildItem -LiteralPath $outputFullPath -File -Recurse -F
     -FilePath @($generatedFiles.FullName)
 $checks.Add([pscustomobject]@{ Name = 'GeneratedOutputSensitiveData'; Status = 'Passed'; Detail = $null })
 
-$packageStage = Join-Path $outputFullPath 'package-stage'
-$null = New-Item -ItemType Directory -Path $packageStage -Force -ErrorAction Stop
-foreach ($relative in @(
-        'src', 'tools', 'queries', 'profiles', 'schemas', 'config', 'docs',
-        'README.md', 'CHANGELOG.md', 'NOTICE.md', 'SECURITY.md', 'dependencies.lock.json'
-    )) {
-    $source = Join-Path $repositoryRoot $relative
-    if (-not (Test-Path -LiteralPath $source)) {
-        throw "Required package input is missing: $relative"
-    }
-    Copy-Item -LiteralPath $source -Destination $packageStage -Recurse -Force -ErrorAction Stop
+$bundleDirectory = Join-Path $outputFullPath 'handover-review'
+if (Test-Path -LiteralPath $bundleDirectory) {
+    throw 'Closure bundle directory already exists; use fresh validation output.'
 }
-$expectedPackageRoots = @(
-    'src', 'tools', 'queries', 'profiles', 'schemas', 'config', 'docs',
-    'README.md', 'CHANGELOG.md', 'NOTICE.md', 'SECURITY.md', 'dependencies.lock.json'
-)
-foreach ($relative in $expectedPackageRoots) {
-    if (-not (Test-Path -LiteralPath (Join-Path $packageStage $relative))) {
-        throw "Package stage is missing required content: $relative"
-    }
+$bundle = & (Join-Path $repositoryRoot 'tools/New-HandoverPackage.ps1') -OutputDirectory $bundleDirectory
+if (-not $bundle.SourceWorktreeClean) {
+    throw 'Closure bundle must be built from committed, clean source.'
 }
-& (Join-Path $repositoryRoot 'tools/Test-SensitiveData.ps1') `
-    -RepositoryRoot $repositoryRoot `
-    -FilePath @(Get-ChildItem -LiteralPath $packageStage -File -Recurse -Force | ForEach-Object FullName)
 $checks.Add([pscustomobject]@{ Name = 'PackageContent'; Status = 'Passed'; Detail = $null })
 
 $moduleVersion = (Import-PowerShellDataFile `

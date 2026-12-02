@@ -1,4 +1,5 @@
 function Read-SsasHealthEvidenceRequirementCatalog {
+    # Validate declarative capability requirements and prevent weakening mandatory baseline sources.
     [CmdletBinding()]
     param()
 
@@ -50,6 +51,13 @@ function Read-SsasHealthEvidenceRequirementCatalog {
 }
 
 function Get-SsasHealthCapabilityResult {
+    <#
+    .SYNOPSIS
+    Computes required capability eligibility from a single server's artifact partition.
+    .DESCRIPTION
+    Only successful sources can satisfy All/Any policies. An observed unsuccessful
+    source keeps the capability incomplete; existence alone is never success.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -100,6 +108,7 @@ function Get-SsasHealthCapabilityResult {
 }
 
 function Get-SsasHealthRuleObservedKind {
+    # Derive rule-visible kinds from successful same-server artifacts and complete capabilities.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -120,6 +129,7 @@ function Get-SsasHealthRuleObservedKind {
 }
 
 function Read-SsasHealthSourceStatusDocument {
+    # Require schema-valid identity and non-contradictory outcomes; absent status is not success.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -175,6 +185,13 @@ function Read-SsasHealthSourceStatusDocument {
 }
 
 function Get-SsasHealthArtifactSourceStatus {
+    <#
+    .SYNOPSIS
+    Derives artifact eligibility from validated source payloads and collector outcomes.
+    .DESCRIPTION
+    Reads evidence only. Identity, row counts, source hashes and state must agree;
+    missing/unusable evidence remains non-successful or throws on invalid claims.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added offline-only handover HOW-TO/package guides, explicit customer bundle
+  selection, source provenance, ZIP/file checksums and fail-closed bundle tests.
+  Corrected stale collector/privacy/permission documentation and documented
+  public/private function boundaries. Removed the unused superseded name-only
+  XML redactor; the field-allowlist privacy path remains authoritative. No new
+  collector/rule behavior or live authorization is introduced.
 - Added server-partitioned assessment validation: completeness, RuleResults,
   triage, findings, recommendations, and reports now verify same-server
   `ServerId`/`InstanceId` associations and canonical EvidenceIds. Cross-server

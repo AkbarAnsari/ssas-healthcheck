@@ -9,6 +9,13 @@ function Import-SsasHealthOfflineEvidenceArchive {
     extracted package with Import-SsasHealthOfflineEvidence. Failed imports remain
     isolated in quarantine and are never executed.
 
+    .OUTPUTS
+    PSCustomObject with quarantine status and, on success, the verified PackageRoot.
+
+    .NOTES
+    Writes a new quarantine tree and sidecar, never modifies the source ZIP.
+    Rejected content is retained for review; a failed import must not be assessed.
+
     .PARAMETER ArchivePath
     Path to a ZIP archive containing one evidence package at its root.
 

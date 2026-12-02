@@ -9,6 +9,13 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     a bounded output size. Cancellation is observed between synchronous counter
     reads and during sample interval waits.
 
+    .OUTPUTS
+    PSCustomObject describing bounded capture status and output path.
+
+    .NOTES
+    Separate lab approval is mandatory. Cancellation/size errors prevent
+    publication; cancellation cannot interrupt a running Get-Counter request.
+
     .PARAMETER ApproveDeepDive
     Explicitly approves this bounded Deep Dive capture.
 
@@ -16,7 +23,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     Optional token checked between counter reads and during interval waits.
 
     .EXAMPLE
-    Get-SsasHealthWindowsDeepDivePerfMonEvidence -ComputerName approved-host -ServerId SYN-01 -InstanceId SYN-01\TABULAR -RunId pilot-001 -OutputRoot .\EvidencePack -ApproveDeepDive -DurationSeconds 30 -SampleIntervalSeconds 1
+    Get-SsasHealthWindowsDeepDivePerfMonEvidence -ComputerName synthetic.example.invalid -ServerId SYN-01 -InstanceId instance-0001 -RunId pilot-001 -OutputRoot .\EvidencePack -ApproveDeepDive -DurationSeconds 30 -SampleIntervalSeconds 1 -WhatIf
     #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(

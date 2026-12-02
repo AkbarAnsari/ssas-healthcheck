@@ -8,6 +8,14 @@ function Invoke-SsasHealthEstateBaseline {
     continues after collector failures, and assesses the combined package once.
     Resume skips only successful servers whose recorded artifacts still verify.
 
+    .OUTPUTS
+    PSCustomObject with server summaries and the combined offline assessment.
+
+    .NOTES
+    Operator targets stay in the separate source CSV; package inventory uses
+    aliases. Retry may reset verified partial server output; it is not rollback.
+    Temporary XEvents is a separately approved mutating exception to baseline.
+
     .PARAMETER InventoryPath
     CSV inventory containing ServerId, InstanceId, Platform, HostName, and SSASInstance.
 

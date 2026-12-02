@@ -8,6 +8,13 @@ function Test-SsasHealthEvidenceCompleteness {
     capability requirements by server type. Required missing or unsuccessful
     evidence always produces Incomplete.
 
+    .OUTPUTS
+    PSCustomObject containing per-server capabilities, MissingKinds and EvidenceIds.
+
+    .NOTES
+    Reimports verified evidence and writes completeness JSON/CSV. Required
+    unsuccessful sources never satisfy a capability merely because a file exists.
+
     .PARAMETER PackageRoot
     Root directory of a version 1.0.0 evidence package.
 

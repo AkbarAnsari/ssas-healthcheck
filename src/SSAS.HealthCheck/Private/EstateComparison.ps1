@@ -1,4 +1,5 @@
 function Get-SsasHealthComparisonField {
+    # Preserve missing fields as null rather than inventing a comparison measurement.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -18,6 +19,7 @@ function Get-SsasHealthComparisonField {
 }
 
 function ConvertTo-SsasHealthComparisonCount {
+    # Validate a present count; null stays unavailable, and invalid values throw.
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -43,6 +45,7 @@ function ConvertTo-SsasHealthComparisonCount {
 }
 
 function ConvertTo-SsasHealthSafeComparisonCsvText {
+    # Neutralize spreadsheet-formula prefixes in display text; never evaluate the value.
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -60,6 +63,13 @@ function ConvertTo-SsasHealthSafeComparisonCsvText {
 }
 
 function New-SsasHealthEstateComparisonReport {
+    <#
+    .SYNOPSIS
+    Aggregates verified per-server outputs without estate-relative rescoring.
+    .DESCRIPTION
+    Revalidates canonical, completeness, rules, triage, and model projections.
+    Missing metrics remain null; dynamic HTML/CSV is escaped before publication.
+    #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
     param(
         [Parameter(Mandatory)]

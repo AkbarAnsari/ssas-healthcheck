@@ -7,6 +7,13 @@ function Invoke-SsasHealthBaseline {
     This initial release orchestrates an already-collected, approved offline
     package. It does not collect from live infrastructure or modify resources.
 
+    .OUTPUTS
+    PSCustomObject containing completeness, normalized output and report results.
+
+    .NOTES
+    Writes derived normalized/report/log files, not raw inputs. Invalid package
+    or assessment associations throw; missing required evidence returns Partial.
+
     .PARAMETER PackageRoot
     Root directory of an evidence package containing package.json and manifest.json.
 

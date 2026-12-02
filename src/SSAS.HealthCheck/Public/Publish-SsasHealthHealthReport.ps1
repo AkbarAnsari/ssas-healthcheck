@@ -7,6 +7,13 @@ function Publish-SsasHealthHealthReport {
     Baseline reports are rendered from validated normalized data. Deep Dive
     summaries are separately derived from manifest-verified raw evidence.
 
+    .OUTPUTS
+    PSCustomObject with report paths and descriptive estate/Deep Dive results.
+
+    .NOTES
+    Revalidates server decisions, findings and evidence before rendering.
+    Writes derived reports only; no recommendation or imported artifact is executed.
+
     .PARAMETER PackageRoot
     Root directory of the evidence package.
 

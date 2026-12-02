@@ -7,6 +7,13 @@ function ConvertTo-SsasHealthCanonicalEvidence {
     Keeps raw artifacts unchanged and emits stable, evidence-linked records in
     normalized/1.0.0. Malformed supported documents stop conversion explicitly.
 
+    .OUTPUTS
+    PSCustomObject with canonical and model-inventory output paths and record count.
+
+    .NOTES
+    Verifies the package first. Raw evidence is read-only and never executed;
+    normalized files are derived outputs and may be regenerated.
+
     .PARAMETER PackageRoot
     Root directory of a verified evidence package.
 

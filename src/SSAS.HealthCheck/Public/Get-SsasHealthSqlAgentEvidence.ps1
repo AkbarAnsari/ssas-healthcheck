@@ -8,6 +8,13 @@ function Get-SsasHealthSqlAgentEvidence {
     job outcomes. It does not collect step commands, history messages, owner
     identities, or credential material.
 
+    .OUTPUTS
+    PSCustomObject with aggregate status and per-query outcomes.
+
+    .NOTES
+    Uses an explicitly approved Database Engine target and in-memory credential.
+    Job aliases replace source IDs/names; isolated query failures are surfaced.
+
     .PARAMETER SqlServerInstance
     Explicit SQL Server Database Engine instance hosting SQL Agent.
 

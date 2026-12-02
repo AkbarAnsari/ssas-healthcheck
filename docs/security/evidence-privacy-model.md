@@ -52,7 +52,7 @@ tags, dimensions, response bodies, and request headers are not persisted.
 | Manifests and package metadata | Sensitive command text, source identifiers, sensitive filenames, or invalid privacy claims | Store fixed command IDs, safe relative paths, hashes, opaque IDs, and policy/result/count metadata only; revalidate claims against content |
 | Canonical data and reports | Raw payload copying, sensitive names, or free-form recommendations echoing source text | Canonical values are derived only from validated evidence; report fields come from reviewed projections; dynamic content is escaped |
 | Logs and test output | Full exceptions, request/response bodies, synthetic canaries echoed in failures | Fixed error categories/reason codes; detectors report IDs and paths, never matched values; tests assert the same safe failure contract |
-| CI outputs, archives, and uploads | A failed test or job publishes unsanitized evidence | Synthetic-only fixtures; repository scanner; no workflow artifact upload; generated evidence is validated before use |
+| CI outputs, archives, and uploads | A failed test or job publishes unsanitized evidence | Synthetic-only fixtures; repository scanner; allowlisted closure artifact upload only after validation; generated evidence is checked before use |
 | Offline packages | Extra columns or unsupported evidence evade collector controls | Verify package commitment and hashes first, then require known paths/schemas, allowlists, and content checks; never execute imported files |
 | Paths and names | Host/customer labels leak through directory or filename metadata | Run, server, instance, and catalog path segments use constrained opaque identifiers; path content is scanned |
 

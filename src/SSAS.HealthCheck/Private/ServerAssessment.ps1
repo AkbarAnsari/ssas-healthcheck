@@ -1,4 +1,5 @@
 function Get-SsasHealthServerAssessmentPartition {
+    # Build assessment scopes only from verified inventory and its same-server evidence index.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -21,6 +22,7 @@ function Get-SsasHealthServerAssessmentPartition {
 }
 
 function Get-SsasHealthServerCompleteness {
+    # Compute one server's eligibility; callers must supply only that server's verified artifacts.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -50,6 +52,7 @@ function Get-SsasHealthServerCompleteness {
 }
 
 function Read-SsasHealthVerifiedCompleteness {
+    # Recompute and compare the entire document rather than trusting a persisted Complete claim.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -99,6 +102,13 @@ function Read-SsasHealthVerifiedCompleteness {
 }
 
 function Read-SsasHealthVerifiedRuleResultSet {
+    <#
+    .SYNOPSIS
+    Atomically validates rule outcomes and exact same-server evidence associations.
+    .DESCRIPTION
+    Unknown/mixed/duplicate IDs, altered observations and invalid empty-evidence
+    semantics throw before triage. Empty EvidenceIds never select other servers.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -238,6 +248,7 @@ function Read-SsasHealthVerifiedRuleResultSet {
 }
 
 function Get-SsasHealthTriageDecision {
+    # Consume validated same-server inputs only; completeness gates score and confidence first.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -288,6 +299,7 @@ function Get-SsasHealthTriageDecision {
 }
 
 function Read-SsasHealthVerifiedTriage {
+    # Reject persisted score/status/ownership changes by deterministic recomputation.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

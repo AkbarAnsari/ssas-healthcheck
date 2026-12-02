@@ -9,6 +9,13 @@ function Get-SsasHealthWindowsHostEvidence {
     and credentials are excluded. Remote CIM collection requires an explicit
     computer name and uses an in-memory PSCredential only when supplied.
 
+    .OUTPUTS
+    PSCustomObject with host/storage collector status and component outcomes.
+
+    .NOTES
+    Writes only selected CIM fields and sanitized errors. Required empty
+    classes fail; querying the local host is live collection, not an offline test.
+
     .PARAMETER ComputerName
     Explicit local target ('.', localhost, or this computer's name) or approved
     remote Windows computer name.

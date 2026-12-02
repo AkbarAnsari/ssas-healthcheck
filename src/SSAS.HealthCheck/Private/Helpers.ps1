@@ -1,4 +1,5 @@
 function Get-SsasHealthFullPath {
+    # Normalize paths; containment and reparse-point validation belong to the owning operation.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -9,6 +10,7 @@ function Get-SsasHealthFullPath {
 }
 
 function Get-SsasHealthSha256 {
+    # Hash literal file bytes; callers validate identity and paths before accepting the digest.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -19,6 +21,7 @@ function Get-SsasHealthSha256 {
 }
 
 function Write-SsasHealthJson {
+    # Serialize trusted projected data as UTF-8; this helper does not sanitize an arbitrary payload.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -37,6 +40,7 @@ function Write-SsasHealthJson {
 }
 
 function Get-SsasHealthRelativePath {
+    # Reject paths outside the package root before producing the portable manifest path.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -55,6 +59,7 @@ function Get-SsasHealthRelativePath {
 }
 
 function Test-SsasHealthSafeRelativePath {
+    # Screening predicate only; import also checks containment, file type and parent links.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -73,6 +78,7 @@ function Test-SsasHealthSafeRelativePath {
 }
 
 function Read-SsasHealthJson {
+    # Deserialize data without executing it; role-specific schema validation is a separate step.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -89,6 +95,7 @@ function Read-SsasHealthJson {
 }
 
 function Get-SsasHealthArtifactKind {
+    # Classify reviewed path segments; a kind alone does not establish evidence eligibility.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -106,6 +113,7 @@ function Get-SsasHealthArtifactKind {
 }
 
 function Get-SsasHealthExplicitEvidenceTimestamp {
+    # Use known explicit offset-bearing timestamps only, never filesystem mtime as collection time.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -200,6 +208,7 @@ function Get-SsasHealthExplicitEvidenceTimestamp {
 }
 
 function Assert-SsasHealthManifestTimestampState {
+    # Reject timestamp claims inconsistent with their original source, offset, or declared status.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -277,6 +286,7 @@ function Assert-SsasHealthManifestTimestampState {
 }
 
 function Get-SsasHealthRawEvidenceSchemaPath {
+    # Resolve known raw artifact roles to installed schemas, never an evidence-supplied schema path.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -304,6 +314,7 @@ function Get-SsasHealthRawEvidenceSchemaPath {
 }
 
 function Read-SsasHealthInventory {
+    # Require unique safe server IDs and known platforms before callers partition evidence.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -348,6 +359,7 @@ function Read-SsasHealthInventory {
 }
 
 function ConvertFrom-SsasHealthXmlRow {
+    # Read XMLA fields as strings with external resolution disabled; privacy is enforced by callers.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -388,6 +400,7 @@ function ConvertFrom-SsasHealthXmlRow {
 }
 
 function Assert-SsasHealthDmvQueryCatalog {
+    # Query selectors must come from the reviewed data catalog; no arbitrary DMV identifiers.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -420,6 +433,7 @@ function Assert-SsasHealthDmvQueryCatalog {
 }
 
 function Assert-SsasHealthPerfCounterCatalog {
+    # Require the complete fixed path/unit allowlist before any counter request.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -457,6 +471,7 @@ function Assert-SsasHealthPerfCounterCatalog {
 }
 
 function Assert-SsasHealthSqlAgentQueryCatalog {
+    # Bind query IDs and Required flags to the fixed SELECT implementation in the collector.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -484,70 +499,5 @@ function Assert-SsasHealthSqlAgentQueryCatalog {
     }
     if ($seenQueries.Count -ne $expectedQueries.Count) {
         throw [System.IO.InvalidDataException]::new('SQL Agent catalog must contain the complete reviewed query allowlist.')
-    }
-}
-
-function ConvertTo-SsasHealthRedactedXml {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string] $Xml
-    )
-
-    $settings = [System.Xml.XmlReaderSettings]::new()
-    $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-    $settings.XmlResolver = $null
-    $textReader = [System.IO.StringReader]::new($Xml)
-    $reader = [System.Xml.XmlReader]::Create($textReader, $settings)
-    $document = [System.Xml.XmlDocument]::new()
-    $document.XmlResolver = $null
-    try {
-        $document.Load($reader)
-    }
-    catch {
-        throw [System.IO.InvalidDataException]::new('SSAS response was not retained because it was malformed or unsafe XML.', $_.Exception)
-    }
-    finally {
-        $reader.Dispose()
-        $textReader.Dispose()
-    }
-
-    $sensitiveName = '(?i)(connection.?string|password|pwd|access.?token|secret|credential|account.?key|shared.?access.?signature|user.?id|username)'
-    $redactedCount = 0
-    foreach ($node in $document.SelectNodes('//*')) {
-        if ($node.LocalName -match $sensitiveName -and $node.InnerText -ne '[REDACTED]') {
-            $node.InnerText = '[REDACTED]'
-            $redactedCount++
-        }
-
-        foreach ($attribute in @($node.Attributes)) {
-            if ($attribute.LocalName -match $sensitiveName -and $attribute.Value -ne '[REDACTED]') {
-                $attribute.Value = '[REDACTED]'
-                $redactedCount++
-            }
-        }
-
-        if ($node.LocalName -match '^(?i:row)$') {
-            $labels = @($node.ChildNodes |
-                Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -match '^(?i:Name|PropertyName|Key)$' } |
-                ForEach-Object InnerText)
-            if (@($labels | Where-Object { $_ -match $sensitiveName }).Count -gt 0) {
-                foreach ($valueNode in $node.ChildNodes | Where-Object {
-                        $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -match '^(?i:Value|PropertyValue)$'
-                    }) {
-                    if ($valueNode.InnerText -ne '[REDACTED]') {
-                        $valueNode.InnerText = '[REDACTED]'
-                        $redactedCount++
-                    }
-                }
-            }
-        }
-    }
-
-    [pscustomobject]@{
-        Xml = $document.OuterXml
-        RedactionState = if ($redactedCount -gt 0) { 'Applied' } else { 'Checked' }
-        RedactedFieldCount = $redactedCount
     }
 }

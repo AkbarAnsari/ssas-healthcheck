@@ -1,3 +1,4 @@
+# Public offline/collection interface; optional XEvents mutates owned temporary instrumentation.
 @{
     RootModule        = 'SSAS.HealthCheck.psm1'
     ModuleVersion     = '0.1.0'

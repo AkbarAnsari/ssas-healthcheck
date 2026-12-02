@@ -9,6 +9,16 @@ function Get-SsasHealthSSASXEventEvidence {
     allowlist, writes event names and UTC timestamps, and deletes only the
     trace created by this invocation.
 
+    .OUTPUTS
+    PSCustomObject describing the metadata-only capture result.
+
+    .NOTES
+    This is mutating instrumentation, not read-only collection. Separate
+    customer/DBA approval is required; owned-trace cleanup failures block output.
+
+    .EXAMPLE
+    Get-SsasHealthSSASXEventEvidence -Server synthetic.example.invalid -ServerId SYN-01 -InstanceId instance-0001 -RunId pilot-001 -OutputRoot .\EvidencePack -ApproveXEventCapture -WhatIf
+
     .PARAMETER ApproveXEventCapture
     Explicitly approves temporary SSAS XEvents capture.
 

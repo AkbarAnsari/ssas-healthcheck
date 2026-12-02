@@ -1,0 +1,49 @@
+{
+  "PackageContractVersion": "1.0.0",
+  "Directories": [
+    "src/SSAS.HealthCheck",
+    "queries",
+    "profiles",
+    "config/privacy",
+    "config/rules",
+    "schemas/canonical",
+    "schemas/config",
+    "schemas/manifest",
+    "schemas/raw",
+    "schemas/reports",
+    "schemas/rules",
+    "docs"
+  ],
+  "Files": [
+    "README.md",
+    "CHANGELOG.md",
+    "NOTICE.md",
+    "SECURITY.md",
+    "dependencies.lock.json",
+    "config/inventory.template.csv",
+    "config/assessment-profile.example.json",
+    "config/evidence-requirements.json",
+    "tools/Invoke-SsasHealthBaseline.ps1",
+    "tools/New-SyntheticEvidence.ps1",
+    "tools/Test-Contracts.ps1",
+    "tools/Test-Dependencies.ps1",
+    "tools/Test-SensitiveData.ps1",
+    "tools/Test-HandoverPackage.ps1",
+    "tests/SSAS.HealthCheck.Tests.ps1",
+    "tests/contract/CanonicalEntities.Tests.ps1",
+    "tests/contract/ServerIsolation.Tests.ps1",
+    "tests/golden-evidence/MissingAzure.Tests.ps1",
+    "tests/golden-evidence/missing-azure.expected.json",
+    "tests/safety/SensitiveContentMinimization.Tests.ps1",
+    "tests/safety/SensitiveData.Tests.ps1",
+    "tests/unit/AssessmentLogging.Tests.ps1"
+  ],
+  "RequiredFiles": [
+    "src/SSAS.HealthCheck/SSAS.HealthCheck.psd1",
+    "src/SSAS.HealthCheck/SSAS.HealthCheck.psm1",
+    "docs/HOW_TO_USE.md",
+    "docs/PACKAGE_GUIDE.md",
+    "NOTICE.md",
+    "SECURITY.md"
+  ]
+}

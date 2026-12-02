@@ -1,4 +1,11 @@
 function Get-SsasHealthCanonicalArtifactPayload {
+    <#
+    .SYNOPSIS
+    Parses a previously verified artifact without modifying or executing it.
+    .DESCRIPTION
+    Callers verify path, hash, privacy, and schema first. Returns payload and
+    parse status; XML resolution is disabled and malformed input throws.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -49,6 +56,7 @@ function Get-SsasHealthCanonicalArtifactPayload {
 }
 
 function Test-SsasHealthCanonicalValueEqual {
+    # Compare parsed values structurally, preserving array order and JSON numeric equivalence.
     [CmdletBinding()]
     param(
         [AllowNull()]
@@ -151,6 +159,13 @@ function Test-SsasHealthCanonicalValueEqual {
 }
 
 function Read-SsasHealthVerifiedCanonicalEvidence {
+    <#
+    .SYNOPSIS
+    Revalidates canonical payloads and provenance against the sealed raw package.
+    .DESCRIPTION
+    Rejects edited normalized values, duplicate evidence, or invalid inventory
+    associations. Returns verified indexes used by server-partitioned consumers.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

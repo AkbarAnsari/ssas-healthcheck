@@ -9,6 +9,13 @@ function Get-SsasHealthWindowsPerfCounterEvidence {
     Counter paths are fixed and validated against the reviewed catalog. Individual
     counter failures are recorded without suppressing other counter results.
 
+    .OUTPUTS
+    PSCustomObject with aggregate status, counter outcomes and sample metadata.
+
+    .NOTES
+    Remote reads use the current identity; English counter paths may be
+    unavailable on other locales. Raw instance names are never persisted.
+
     .PARAMETER ComputerName
     Explicit local target or approved remote Windows computer name.
 

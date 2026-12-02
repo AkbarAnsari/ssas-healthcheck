@@ -1,4 +1,5 @@
 function ConvertTo-SsasHealthDeepDiveTimestamp {
+    # Parse a capture timestamp or fail explicitly; do not infer missing observation times.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -20,6 +21,13 @@ function ConvertTo-SsasHealthDeepDiveTimestamp {
 }
 
 function Get-SsasHealthDeepDiveCounterSummary {
+    <#
+    .SYNOPSIS
+    Computes descriptive statistics only after validating capture round accounting.
+    .DESCRIPTION
+    Capture and Counter are schema-checked data. Duplicate instances, invalid
+    windows, units, or outcomes throw; no thresholds or health diagnosis apply.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -178,6 +186,13 @@ function Get-SsasHealthDeepDiveCounterSummary {
 }
 
 function Get-SsasHealthDeepDiveXEventCapture {
+    <#
+    .SYNOPSIS
+    Reads bounded, hash-verified XEvent metadata for offline capture association.
+    .DESCRIPTION
+    Enforces same-run/server identity and truthful event counts/loss indicators.
+    Never contacts an engine or executes the imported event payload.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -287,6 +302,13 @@ function Get-SsasHealthDeepDiveXEventCapture {
 }
 
 function New-SsasHealthDeepDiveAnalysisReport {
+    <#
+    .SYNOPSIS
+    Publishes offline descriptive reports from verified captures and server decisions.
+    .DESCRIPTION
+    Rechecks raw provenance before statistics and same-server associations.
+    Stages output for validation; absent/partial data is not proof of health.
+    #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
     param(
         [Parameter(Mandatory)]

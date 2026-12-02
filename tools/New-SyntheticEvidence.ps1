@@ -1,3 +1,12 @@
+<#
+.SYNOPSIS
+Creates two clearly synthetic server fixtures and a sealed offline evidence package.
+.DESCRIPTION
+Writes only to a new/empty output location and never connects to a target.
+Fixture measurements and fixed timestamps are illustrative, not customer data.
+.EXAMPLE
+.\tools\New-SyntheticEvidence.ps1 -OutputRoot .\out\SyntheticReview
+#>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]

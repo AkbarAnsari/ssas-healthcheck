@@ -1,4 +1,5 @@
 function Get-SsasHealthAdvisoryIdentifier {
+    # Hash run/server/rule identity into a stable advisory reference, not a remediation command.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -15,6 +16,13 @@ function Get-SsasHealthAdvisoryIdentifier {
 }
 
 function New-SsasHealthAssessmentAdvisory {
+    <#
+    .SYNOPSIS
+    Projects verified failed server rules into review-only findings and recommendations.
+    .DESCRIPTION
+    Rechecks catalog/result associations before writing normalized data.
+    Missing-evidence findings retain explicit ownership without fabricated links.
+    #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
     param(
         [Parameter(Mandatory)]

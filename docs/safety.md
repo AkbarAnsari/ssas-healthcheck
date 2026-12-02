@@ -24,7 +24,7 @@
 
 ## Operational requirements
 
-- Use customer-approved, least-privilege read-only identities for any future direct collector.
+- Live use remains blocked pending independent review and customer authorization. Use customer-approved, least-privilege identities only for separately approved targets/windows; offline package preparation is not approval.
 - Keep raw evidence immutable and restrict access to packages/reports.
 - Never store secrets in config, logs, manifests, test fixtures, CI variables, or reports.
 - Baseline assessment JSONL records contain only a UTC timestamp, non-secret run ID, and allowlisted lifecycle event/status. They exclude exception messages, paths, credentials, and raw evidence; failures to write the log are surfaced. Other operational status files remain separate.

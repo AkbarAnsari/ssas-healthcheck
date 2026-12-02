@@ -51,7 +51,7 @@ Offline import validates the package-to-manifest commitment, every listed artifa
 
 ## Boundaries
 
-- The current pilot only processes an extracted evidence directory.
+- Offline assessment processes an extracted verified directory; ZIP import first stages and verifies it in quarantine. Neither path executes imported content.
 - Evidence inputs are treated as untrusted data and never executed.
 - The package import path is validated, and every artifact hash/size is checked before normalization.
 - The report is a candidate assessment for CSA review, not certification or remediation.

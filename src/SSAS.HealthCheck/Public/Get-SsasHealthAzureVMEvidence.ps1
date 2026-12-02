@@ -9,6 +9,13 @@ function Get-SsasHealthAzureVMEvidence {
     allowlist. Requests have a fixed timeout, cancellation is observed between
     requests, and token values and response error messages are never persisted.
 
+    .OUTPUTS
+    PSCustomObject with VM/metric status, counts and bounded output size.
+
+    .NOTES
+    Requires an existing matching AzureVM package inventory and explicit
+    ApproveAzureRead. Token acquisition/role grants are not performed here.
+
     .PARAMETER AccessToken
     In-memory SecureString bearer token scoped for https://management.azure.com/.
 

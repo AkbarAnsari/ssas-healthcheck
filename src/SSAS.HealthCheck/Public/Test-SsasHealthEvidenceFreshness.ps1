@@ -8,6 +8,13 @@ function Test-SsasHealthEvidenceFreshness {
     verified manifest. Legacy, missing, or uninspected timestamps remain
     Unknown. This report does not change completeness, triage, or health status.
 
+    .OUTPUTS
+    PSCustomObject containing freshness status and report paths.
+
+    .NOTES
+    Reads verified raw timestamp provenance and writes only derived freshness
+    output. Invalid caller policy throws; absent timestamps remain Unknown.
+
     .PARAMETER PackageRoot
     Root directory of a verified evidence package.
 
