@@ -6,7 +6,7 @@ function New-SsasHealthOfflineEvidencePackage {
     .DESCRIPTION
     Validates the inventory and run-scoped evidence tree, writes package metadata,
     creates the SHA-256 manifest, and verifies the completed package. Source
-    evidence files are read only and are never executed.
+    inventory and evidence files are read only and are never executed.
 
     .PARAMETER PackageRoot
     Existing staging directory containing runs/<RunId>/<ServerId>/ evidence.
@@ -51,12 +51,28 @@ function New-SsasHealthOfflineEvidencePackage {
     $inventorySource = Get-SsasHealthFullPath -Path $InventoryPath
     $inventory = Read-SsasHealthInventory -Path $inventorySource
     $inventoryTarget = Join-Path $root 'inventory.csv'
-    if ($inventorySource -ne $inventoryTarget -and (Test-Path -LiteralPath $inventoryTarget)) {
+    $inventoryIsPackageTarget = [string]::Equals(
+        $inventorySource,
+        $inventoryTarget,
+        [System.StringComparison]::OrdinalIgnoreCase
+    )
+    if (-not $inventoryIsPackageTarget -and (Test-Path -LiteralPath $inventoryTarget)) {
         throw [System.IO.InvalidDataException]::new('PackageRoot already contains inventory.csv; refusing to overwrite it.')
     }
     $inventoryFile = Get-Item -LiteralPath $inventorySource -ErrorAction Stop
     if ($inventoryFile.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw [System.IO.InvalidDataException]::new('Inventory cannot be a symbolic link or reparse point.')
+    }
+    $inventoryColumns = @($inventory[0].PSObject.Properties.Name)
+    if (@($inventoryColumns | Where-Object { $_ -notin @('ServerId', 'InstanceId', 'Platform') }).Count -gt 0) {
+        throw [System.IO.InvalidDataException]::new('Inventory contains fields outside the privacy allowlist.')
+    }
+    if ($inventoryIsPackageTarget) {
+        foreach ($server in $inventory) {
+            if ([string]$server.InstanceId -notmatch '^instance-[0-9]{4,6}$') {
+                throw [System.IO.InvalidDataException]::new('Package inventory must contain opaque instance aliases; provide a separate source inventory to create a sanitized copy.')
+            }
+        }
     }
 
     $runPath = Join-Path $root "runs/$RunId"
@@ -119,8 +135,25 @@ function New-SsasHealthOfflineEvidencePackage {
         }
     }
 
-    if ($inventorySource -ne $inventoryTarget) {
-        Copy-Item -LiteralPath $inventorySource -Destination $inventoryTarget -ErrorAction Stop
+    if (-not $inventoryIsPackageTarget) {
+        $temporaryInventoryPath = Join-Path $root ".inventory-$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            # Seal an aliased package copy without rewriting the operator's separate source inventory.
+            $packageInventory = for ($index = 0; $index -lt $inventory.Count; $index++) {
+                [pscustomobject]@{
+                    ServerId = [string]$inventory[$index].ServerId
+                    InstanceId = 'instance-{0:d4}' -f ($index + 1)
+                    Platform = [string]$inventory[$index].Platform
+                }
+            }
+            $packageInventory | Export-Csv -LiteralPath $temporaryInventoryPath -Encoding utf8 -ErrorAction Stop
+            [System.IO.File]::Move($temporaryInventoryPath, $inventoryTarget, $true)
+        }
+        finally {
+            if (Test-Path -LiteralPath $temporaryInventoryPath -PathType Leaf) {
+                Remove-Item -LiteralPath $temporaryInventoryPath -Force -ErrorAction Stop
+            }
+        }
     }
     $package = [ordered]@{
         PackageSchemaVersion = '1.0.0'

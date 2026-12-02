@@ -1,0 +1,182 @@
+{
+  "PolicyVersion": "1.1.0",
+  "Rowsets": [
+    {
+      "Name": "DBSCHEMA_CATALOGS",
+      "AllowedFields": ["CATALOG_NAME"],
+      "FieldJustifications": {
+        "CATALOG_NAME": "Used only to assign an opaque catalog alias; the source name is not persisted."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "AliasFields": ["CATALOG_NAME"],
+      "Required": true
+    },
+    {
+      "Name": "DISCOVER_PROPERTIES",
+      "AllowedFields": ["PropertyName", "Value"],
+      "FieldJustifications": {
+        "PropertyName": "Selects only reviewed SSAS version, edition, and mode properties.",
+        "Value": "Provides the reviewed engine version, edition, and mode values used by assessment."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "AllowedPropertyNames": ["ProductVersion", "ProductLevel", "Edition", "ServerMode", "ServerType"],
+      "Required": true
+    },
+    {
+      "Name": "DISCOVER_SESSIONS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Live session activity is not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_CONNECTIONS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Connection identity and endpoint metadata are not needed by the approved baseline.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_COMMANDS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Command activity is not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_JOBS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Job activity is not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_LOCKS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Lock details are not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_TRANSACTIONS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Transaction details are not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_OBJECT_MEMORY_USAGE",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Object-level memory detail is not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_MEMORYGRANT",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Memory grant details are not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_MODEL",
+      "AllowedFields": ["DefaultMode"],
+      "FieldJustifications": {
+        "DefaultMode": "Provides model storage mode for the derived model inventory."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_TABLES",
+      "AllowedFields": ["ID"],
+      "FieldJustifications": {
+        "ID": "Provides an opaque engine table reference for derived inventory relationships."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_COLUMNS",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Column-level metadata is not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_MEASURES",
+      "AllowedFields": ["ID", "TableID"],
+      "FieldJustifications": {
+        "ID": "Provides an opaque engine measure reference without its name or expression.",
+        "TableID": "Links a measure to an opaque table reference."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_PARTITIONS",
+      "AllowedFields": ["ID", "TableID", "Mode", "State"],
+      "FieldJustifications": {
+        "ID": "Provides an opaque engine partition reference without its name or source query.",
+        "TableID": "Links a partition to an opaque table reference.",
+        "Mode": "Provides partition storage mode without source query text.",
+        "State": "Provides partition processing state without source query text."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_RELATIONSHIPS",
+      "AllowedFields": ["ID", "IsActive"],
+      "FieldJustifications": {
+        "ID": "Provides an opaque engine relationship reference without object names.",
+        "IsActive": "Provides relationship state metadata without object names."
+      },
+      "ReportFields": [],
+      "LogFields": [],
+      "Required": false
+    },
+    {
+      "Name": "TMSCHEMA_DATA_SOURCES",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Data-source details are not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    },
+    {
+      "Name": "DISCOVER_CALC_DEPENDENCY",
+      "AllowedFields": [],
+      "FieldJustifications": {},
+      "ReportFields": [],
+      "LogFields": [],
+      "ExclusionReason": "Calculation dependencies are not consumed by current baseline normalization, rules, or reports.",
+      "Required": false
+    }
+  ]
+}

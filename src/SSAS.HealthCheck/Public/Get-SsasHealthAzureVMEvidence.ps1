@@ -49,6 +49,7 @@ function Get-SsasHealthAzureVMEvidence {
         [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if (-not (Test-SsasHealthAzureVmResourceId -ResourceId $ResourceId)) {
         throw [System.ArgumentException]::new('ResourceId must be a valid Azure Compute virtual machine resource ID.')
     }
@@ -92,16 +93,11 @@ function Get-SsasHealthAzureVMEvidence {
         throw [System.IO.InvalidDataException]::new('Azure capture requires matching Direct package metadata.')
     }
     $inventory = Read-SsasHealthInventory -Path $inventoryPath
-    $inventoryColumns = @($inventory[0].PSObject.Properties.Name)
-    if ('AzureResourceId' -notin $inventoryColumns) {
-        throw [System.IO.InvalidDataException]::new('Azure inventory must include an AzureResourceId column.')
-    }
     $inventoryServer = @($inventory | Where-Object { [string]$_.ServerId -ceq $ServerId })
     if ($inventoryServer.Count -ne 1 -or
         [string]$inventoryServer[0].InstanceId -cne $InstanceId -or
-        [string]$inventoryServer[0].Platform -ine 'AzureVM' -or
-        [string]$inventoryServer[0].AzureResourceId -ine $ResourceId) {
-        throw [System.IO.InvalidDataException]::new('Azure ResourceId, platform, server, and instance must match one inventory row.')
+        [string]$inventoryServer[0].Platform -ine 'AzureVM') {
+        throw [System.IO.InvalidDataException]::new('Azure platform, server, and instance must match one inventory row.')
     }
 
     $relativeDirectory = "runs/$RunId/$ServerId/azure"
@@ -131,8 +127,6 @@ function Get-SsasHealthAzureVMEvidence {
             RunId = $RunId
             ServerId = $ServerId
             InstanceId = $InstanceId
-            ResourceId = $ResourceId
-            OutputPath = $outputDirectory
         }
     }
 
@@ -167,6 +161,7 @@ function Get-SsasHealthAzureVMEvidence {
             Authorization = "Bearer $accessTokenText"
             Accept = 'application/json'
         }
+        # Use the resource ID to scope and verify requests, but never include it in persisted evidence.
         $vmUri = "https://management.azure.com$ResourceId`?api-version=$vmApiVersion&%24expand=instanceView"
         $CancellationToken.ThrowIfCancellationRequested()
         try {
@@ -358,14 +353,13 @@ function Get-SsasHealthAzureVMEvidence {
 
     $capturedAtUtc = [DateTimeOffset]::UtcNow.ToString('o')
     $vmEvidence = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
         CollectionMode = 'Direct'
         CaptureId = $captureId
         EvidenceKind = 'azure'
-        ResourceId = $ResourceId
         CapturedAtUtc = $capturedAtUtc
         Status = $vmStatus
         Region = $region
@@ -386,14 +380,13 @@ function Get-SsasHealthAzureVMEvidence {
         'Partial'
     }
     $metricsEvidence = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
         CollectionMode = 'Direct'
         CaptureId = $captureId
         EvidenceKind = 'azure'
-        ResourceId = $ResourceId
         CapturedAtUtc = $capturedAtUtc
         WindowStartUtc = $startUtc.ToString('o')
         WindowEndUtc = $endUtc.ToString('o')
@@ -467,14 +460,11 @@ function Get-SsasHealthAzureVMEvidence {
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
-        ResourceId = $ResourceId
         Status = $overallStatus
         VmStatus = $vmStatus
         MetricsStatus = $metricsStatus
         MetricCount = $metricCatalog.Count
         FailureCount = $metricFailures.Count + [int]($vmStatus -eq 'Failed')
         OutputBytes = $outputBytes
-        EvidencePaths = @($vmOutputPath, $metricsOutputPath)
-        OutputPath = $outputDirectory
     }
 }

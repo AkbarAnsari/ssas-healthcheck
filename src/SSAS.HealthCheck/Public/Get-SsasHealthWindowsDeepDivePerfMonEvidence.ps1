@@ -45,6 +45,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
         [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if ($DurationSeconds % $SampleIntervalSeconds -ne 0) {
         throw [System.ArgumentException]::new('DurationSeconds must be evenly divisible by SampleIntervalSeconds.')
     }
@@ -183,6 +184,12 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
                     throw [System.IO.InvalidDataException]::new('Counter returned an empty or excessive set of instances.')
                 }
                 foreach ($counterSample in $counterSampleItems) {
+                    $instanceName = if ([string]::IsNullOrWhiteSpace([string]$counterSample.InstanceName)) {
+                        $null
+                    }
+                    else {
+                        [string]$counterSample.InstanceName
+                    }
                     if ($counterSample.Timestamp -isnot [DateTime]) {
                         throw [System.IO.InvalidDataException]::new('Counter returned an invalid timestamp.')
                     }
@@ -191,15 +198,11 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
                     if (-not [double]::IsFinite($value) -or $value -lt 0) {
                         throw [System.IO.InvalidDataException]::new('Counter returned an invalid value.')
                     }
-                    $instanceName = if ([string]::IsNullOrWhiteSpace([string]$counterSample.InstanceName)) {
-                        $null
-                    }
-                    else {
-                        [string]$counterSample.InstanceName
-                    }
+
                     if ($null -ne $instanceName -and $instanceName.Length -gt 256) {
                         throw [System.IO.InvalidDataException]::new('Counter returned an excessive instance name.')
                     }
+                    # Keep instance identity only as an in-memory series key; persisted samples omit it.
                     $instanceKey = "$($counter.CounterId)|$instanceName"
                     $sampleWindowSeconds = $null
                     $previousTimestamp = [DateTime]::MinValue
@@ -214,7 +217,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
                         SampleIndex = $sampleIndex
                         TimestampUtc = $timestamp.ToString('o')
                         SampleWindowSeconds = $sampleWindowSeconds
-                        InstanceName = $instanceName
+                        InstanceName = $null
                         Value = $value
                         Unit = [string]$counter.Unit
                     })
@@ -279,7 +282,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
         'Partial'
     }
     $evidence = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId

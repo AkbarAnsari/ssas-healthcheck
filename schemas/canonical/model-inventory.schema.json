@@ -1,99 +1,226 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/model-inventory.schema.json",
-  "title": "SSAS model inventory",
+  "$id": "https://ssas-healthcheck/schemas/canonical/model-inventory.schema.json",
+  "title": "SSAS Model Inventory",
   "type": "object",
-  "required": ["SchemaVersion", "RunId", "Models", "Tables", "Measures", "Partitions", "Relationships"],
+  "additionalProperties": false,
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "Models",
+    "Tables",
+    "Measures",
+    "Partitions",
+    "Relationships"
+  ],
+  "properties": {
+    "SchemaVersion": {
+      "const": "1.0.0"
+    },
+    "RunId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Model"
+      }
+    },
+    "Tables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Table"
+      }
+    },
+    "Measures": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Measure"
+      }
+    },
+    "Partitions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Partition"
+      }
+    },
+    "Relationships": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Relationship"
+      }
+    }
+  },
   "$defs": {
-    "EntityBase": {
-      "type": "object",
-      "required": ["EvidenceIds"],
-      "properties": {
-        "EvidenceIds": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": { "type": "string", "minLength": 1 }
-        }
+    "NonEmptyId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "EvidenceIds": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/NonEmptyId"
       }
     },
     "Model": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["ModelId", "ServerId", "EvidenceIds"],
+      "additionalProperties": false,
+      "required": [
+        "ModelId",
+        "ServerId",
+        "ModelName",
+        "CompatibilityLevel",
+        "ModelMode",
+        "EvidenceIds"
+      ],
       "properties": {
-        "ModelId": { "type": "string", "minLength": 1 },
-        "ServerId": { "type": "string", "minLength": 1 },
-        "ModelName": { "type": ["string", "null"] },
-        "CompatibilityLevel": { "type": ["integer", "null"], "minimum": 0 },
-        "ModelMode": { "type": ["string", "null"] }
+        "ModelId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "ServerId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "ModelName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "CompatibilityLevel": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "ModelMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EvidenceIds": {
+          "$ref": "#/$defs/EvidenceIds"
+        }
       }
     },
     "Table": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["TableId", "ModelId", "EvidenceIds"],
+      "additionalProperties": false,
+      "required": [
+        "TableId",
+        "ModelId",
+        "TableName",
+        "EvidenceIds"
+      ],
       "properties": {
-        "TableId": { "type": "string", "minLength": 1 },
-        "ModelId": { "type": "string", "minLength": 1 },
-        "TableName": { "type": ["string", "null"] }
+        "TableId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "ModelId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "TableName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EvidenceIds": {
+          "$ref": "#/$defs/EvidenceIds"
+        }
       }
     },
     "Measure": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["MeasureId", "TableId", "EvidenceIds"],
+      "additionalProperties": false,
+      "required": [
+        "MeasureId",
+        "TableId",
+        "MeasureName",
+        "EvidenceIds"
+      ],
       "properties": {
-        "MeasureId": { "type": "string", "minLength": 1 },
-        "TableId": { "type": "string", "minLength": 1 },
-        "MeasureName": { "type": ["string", "null"] }
+        "MeasureId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "TableId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "MeasureName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EvidenceIds": {
+          "$ref": "#/$defs/EvidenceIds"
+        }
       }
     },
     "Partition": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["PartitionId", "TableId", "EvidenceIds"],
+      "additionalProperties": false,
+      "required": [
+        "PartitionId",
+        "TableId",
+        "StorageMode",
+        "State",
+        "EvidenceIds"
+      ],
       "properties": {
-        "PartitionId": { "type": "string", "minLength": 1 },
-        "TableId": { "type": "string", "minLength": 1 },
-        "StorageMode": { "type": ["string", "null"] },
-        "State": { "type": ["string", "null"] }
+        "PartitionId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "TableId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "StorageMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "State": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "EvidenceIds": {
+          "$ref": "#/$defs/EvidenceIds"
+        }
       }
     },
     "Relationship": {
       "type": "object",
-      "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["RelationshipId", "ModelId", "EvidenceIds"],
+      "additionalProperties": false,
+      "required": [
+        "RelationshipId",
+        "ModelId",
+        "IsActive",
+        "EvidenceIds"
+      ],
       "properties": {
-        "RelationshipId": { "type": "string", "minLength": 1 },
-        "ModelId": { "type": "string", "minLength": 1 },
-        "IsActive": { "type": ["boolean", "null"] }
+        "RelationshipId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "ModelId": {
+          "$ref": "#/$defs/NonEmptyId"
+        },
+        "IsActive": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "EvidenceIds": {
+          "$ref": "#/$defs/EvidenceIds"
+        }
       }
     }
-  },
-  "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
-    "RunId": { "type": "string", "minLength": 1 },
-    "Models": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/Model" }
-    },
-    "Tables": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/Table" }
-    },
-    "Measures": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/Measure" }
-    },
-    "Partitions": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/Partition" }
-    },
-    "Relationships": {
-      "type": "array",
-      "items": { "$ref": "#/$defs/Relationship" }
-    }
-  },
-  "additionalProperties": false
+  }
 }

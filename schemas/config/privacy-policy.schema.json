@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/config/privacy-policy.schema.json",
+  "title": "Versioned evidence privacy policy",
+  "type": "object",
+  "required": ["PolicyVersion", "UnknownFieldAction", "FreeFormTextAction", "Pseudonymization", "RowsetFieldAllowlist", "AllowedInventoryFields", "ContentDetectors"],
+  "properties": {
+    "PolicyVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "UnknownFieldAction": {
+      "type": "object",
+      "required": ["DirectCollection", "OfflineEvidence"],
+      "properties": {
+        "DirectCollection": { "const": "Remove" },
+        "OfflineEvidence": { "const": "Reject" }
+      },
+      "additionalProperties": false
+    },
+    "FreeFormTextAction": { "const": "Reject" },
+    "Pseudonymization": { "type": "string", "minLength": 1 },
+    "RowsetFieldAllowlist": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.json$" },
+    "AllowedInventoryFields": { "type": "array", "const": ["ServerId", "InstanceId", "Platform"] },
+    "ContentDetectors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["Id", "Pattern", "Severity"],
+        "properties": {
+          "Id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]+$" },
+          "Pattern": { "type": "string", "minLength": 1 },
+          "Severity": { "enum": ["High", "Critical"] }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

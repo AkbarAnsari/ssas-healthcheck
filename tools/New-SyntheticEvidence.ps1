@@ -18,15 +18,10 @@ $null = New-Item -ItemType Directory -Path $root -Force
 $runId = 'synthetic-pilot-001'
 $inventory = @(
     [pscustomobject]@{
-        ServerId = 'SYN-ONPREM-01'; InstanceId = 'SYN-ONPREM-01\TABULAR'; Platform = 'OnPremises'
-        HostName = 'syn-onprem-01.example.invalid'; SSASInstance = 'TABULAR'; AzureResourceId = ''
-        Environment = 'Synthetic'; Owner = 'Example team'
+        ServerId = 'SYN-ONPREM-01'; InstanceId = 'instance-0001'; Platform = 'OnPremises'
     },
     [pscustomobject]@{
-        ServerId = 'SYN-AZURE-01'; InstanceId = 'SYN-AZURE-01\TABULAR'; Platform = 'AzureVM'
-        HostName = 'syn-azure-01.example.invalid'; SSASInstance = 'TABULAR'
-        AzureResourceId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/syn-azure-01'
-        Environment = 'Synthetic'; Owner = 'Example team'
+        ServerId = 'SYN-AZURE-01'; InstanceId = 'instance-0002'; Platform = 'AzureVM'
     }
 )
 $inventory | Export-Csv -LiteralPath (Join-Path $root 'inventory.csv') -Encoding utf8
@@ -46,37 +41,37 @@ foreach ($server in $inventory) {
     $dmvPath = Join-Path $base 'ssas/dmv'
     $null = New-Item -ItemType Directory -Path $hostPath, $dmvPath -Force
     $components = foreach ($name in @('operating-system', 'computer-system', 'processors', 'volumes')) {
-        [ordered]@{ Component = $name; ClassName = 'Synthetic'; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
+        [ordered]@{ Component = $name; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
     }
     [ordered]@{
-        SchemaVersion = '1.0.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
-        TargetComputerName = $server.HostName; CollectedAtUtc = $capturedAtUtc
-        OperatingSystem = @(@{ Caption = 'Synthetic Windows' }); ComputerSystem = @(@{ SystemType = 'Synthetic' })
-        Processors = @(@{ Name = 'Synthetic CPU' }); PageFiles = @(); RelevantServices = @()
-        NetworkAdapters = @(); TimeZone = @(); Components = @($components)
+        SchemaVersion = '1.1.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        CollectedAtUtc = $capturedAtUtc
+        OperatingSystem = @(@{ Caption = 'Synthetic Windows'; Version = '10.0'; BuildNumber = '20348'; OSArchitecture = '64-bit'; LastBootUpTime = $capturedAtUtc; TotalVisibleMemorySize = 8388608 })
+        ComputerSystem = @(@{ NumberOfProcessors = 1; NumberOfLogicalProcessors = 4; HypervisorPresent = $true; PCSystemType = 2 })
+        Processors = @(@{ NumberOfCores = 4; NumberOfLogicalProcessors = 4; MaxClockSpeed = 3000 })
+        PageFiles = @(); RelevantServices = @()
+        NetworkAdapters = @(); TimeZone = @(@{ Bias = 0 }); Components = @($components)
         RedactionState = 'Applied'; Status = 'Succeeded'
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'host-config.json') -Encoding utf8
     [ordered]@{
-        SchemaVersion = '1.0.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
-        CollectedAtUtc = $capturedAtUtc; Volumes = @(@{ DeviceID = 'S:' }); PageFiles = @(); Status = 'Succeeded'
+        SchemaVersion = '1.1.0'; RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
+        CollectedAtUtc = $capturedAtUtc; Volumes = @(@{ FileSystem = 'NTFS'; DriveType = 3; Size = 1000000000; FreeSpace = 500000000 }); PageFiles = @(); Status = 'Succeeded'
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'storage-config.json') -Encoding utf8
     [ordered]@{
-        CollectorName = 'Get-SsasHealthWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        CollectorName = 'Get-SsasHealthWindowsHostEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.1.0'
         RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
         CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
-        Components = @($components); HostConfigPath = (Join-Path $hostPath 'host-config.json')
-        StorageConfigPath = (Join-Path $hostPath 'storage-config.json'); OutputPath = $hostPath
+        Components = @($components)
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $hostPath 'collector-status.json') -Encoding utf8
 
-    $catalogName = 'SyntheticModel'
-    $catalogHash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($catalogName))
-    $catalogDirectory = 'catalog-' + [Convert]::ToHexString($catalogHash).ToLowerInvariant().Substring(0, 16)
+    $catalogId = 'catalog-0001'
+    $catalogDirectory = $catalogId
     $rowsets = @(
-        @{ Name = 'DBSCHEMA_CATALOGS'; Catalog = $null; Xml = '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>' },
-        @{ Name = 'DISCOVER_PROPERTIES'; Catalog = $null; Xml = '<root><row><Name>Synthetic</Name></row></root>' }
+        @{ Name = 'DBSCHEMA_CATALOGS'; Catalog = $null; CatalogId = $null; Xml = "<root><row><CATALOG_ID>$catalogId</CATALOG_ID></row></root>" },
+        @{ Name = 'DISCOVER_PROPERTIES'; Catalog = $null; CatalogId = $null; Xml = '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.1000</Value></row></root>' }
     )
     if (-not ($OmitOnPremModel -and $server.Platform -eq 'OnPremises')) {
-        $rowsets += @{ Name = 'TMSCHEMA_MODEL'; Catalog = $catalogName; Xml = '<root><row><Name>SyntheticModel</Name></row></root>' }
+        $rowsets += @{ Name = 'TMSCHEMA_MODEL'; Catalog = $catalogId; CatalogId = $catalogId; Xml = '<root><row><DefaultMode>Import</DefaultMode></row></root>' }
     }
     $rowsetResults = foreach ($rowset in $rowsets) {
         $directory = if ($rowset.Catalog) { Join-Path $dmvPath $catalogDirectory } else { $dmvPath }
@@ -84,18 +79,20 @@ foreach ($server in $inventory) {
         $file = Join-Path $directory "$($rowset.Name).xml"
         [System.IO.File]::WriteAllText($file, $rowset.Xml, [System.Text.UTF8Encoding]::new($false))
         [ordered]@{
-            Rowset = $rowset.Name; CatalogName = $rowset.Catalog
+            Rowset = $rowset.Name; CatalogId = $rowset.CatalogId
+            RedactionState = 'Checked'; ExcludedFieldCount = 0; RedactedFieldCount = 0; EvidenceId = $null
             Required = $rowset.Name -in @('DBSCHEMA_CATALOGS', 'DISCOVER_PROPERTIES')
             Status = 'Succeeded'; RowCount = 1; ErrorCode = $null
+            ErrorMessage = $null
             Sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
             SourceCommandId = "DMV-$($rowset.Name)-v1"
         }
     }
     [ordered]@{
-        CollectorName = 'Get-SsasHealthSSASDmvEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.0.0'
+        CollectorName = 'Get-SsasHealthSSASDmvEvidence'; CollectorVersion = '0.1.0'; SchemaVersion = '1.1.0'
         RunId = $runId; ServerId = $server.ServerId; InstanceId = $server.InstanceId
         CollectionMode = 'Direct'; Status = 'Succeeded'; CollectedAtUtc = $capturedAtUtc
-        Rowsets = @($rowsetResults); OutputPath = $dmvPath
+        Rowsets = @($rowsetResults)
     } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $dmvPath 'collector-status.json') -Encoding utf8
     if ($server.Platform -eq 'AzureVM' -and -not $OmitAzureEvidence) {
         $directory = Join-Path $base 'azure'
@@ -103,14 +100,13 @@ foreach ($server in $inventory) {
         $captureId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         $capturedAtUtc = '2026-01-15T12:00:00.0000000Z'
         $azureVmEvidence = [ordered]@{
-            SchemaVersion = '1.0.0'
+            SchemaVersion = '1.1.0'
             RunId = $runId
             ServerId = $server.ServerId
             InstanceId = $server.InstanceId
             CollectionMode = 'OfflineExport'
             CaptureId = $captureId
             EvidenceKind = 'azure'
-            ResourceId = $server.AzureResourceId
             CapturedAtUtc = $capturedAtUtc
             Status = 'Succeeded'
             Region = 'synthetic-region'
@@ -148,14 +144,13 @@ foreach ($server in $inventory) {
             }
         }
         [ordered]@{
-            SchemaVersion = '1.0.0'
+            SchemaVersion = '1.1.0'
             RunId = $runId
             ServerId = $server.ServerId
             InstanceId = $server.InstanceId
             CollectionMode = 'OfflineExport'
             CaptureId = $captureId
             EvidenceKind = 'azure'
-            ResourceId = $server.AzureResourceId
             CapturedAtUtc = $capturedAtUtc
             WindowStartUtc = '2026-01-15T11:00:00.0000000Z'
             WindowEndUtc = $capturedAtUtc

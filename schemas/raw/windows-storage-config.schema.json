@@ -5,14 +5,37 @@
   "type": "object",
   "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectedAtUtc", "Volumes", "PageFiles", "Status"],
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "ServerId": { "type": "string", "minLength": 1 },
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectedAtUtc": { "type": "string", "format": "date-time" },
-    "Volumes": { "type": "array" },
-    "PageFiles": { "type": "array" },
+    "Volumes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "FileSystem": { "type": ["string", "null"] },
+          "DriveType": { "type": ["integer", "number", "null"] },
+          "Size": { "type": ["integer", "number", "null"] },
+          "FreeSpace": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "PageFiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "AllocatedBaseSize": { "type": ["integer", "number", "null"] },
+          "CurrentUsage": { "type": ["integer", "number", "null"] },
+          "PeakUsage": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

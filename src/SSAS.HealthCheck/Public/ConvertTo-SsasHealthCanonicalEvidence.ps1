@@ -26,40 +26,7 @@ function ConvertTo-SsasHealthCanonicalEvidence {
 
     $records = foreach ($artifact in @($manifest.Artifacts | Sort-Object RelativePath)) {
         $path = Join-Path $root ([string]$artifact.RelativePath)
-        $extension = [System.IO.Path]::GetExtension($path).ToLowerInvariant()
-        $payload = $null
-        $parseStatus = 'MetadataOnly'
-        switch ($extension) {
-            '.json' {
-                $payload = Read-SsasHealthJson -Path $path
-                $parseStatus = 'Parsed'
-            }
-            '.csv' {
-                $payload = @(Import-Csv -LiteralPath $path -ErrorAction Stop)
-                $parseStatus = 'Parsed'
-            }
-            '.xml' {
-                $xml = [System.Xml.XmlDocument]::new()
-                $xml.XmlResolver = $null
-                $settings = [System.Xml.XmlReaderSettings]::new()
-                $settings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
-                $settings.XmlResolver = $null
-                $reader = [System.Xml.XmlReader]::Create($path, $settings)
-                try {
-                    $xml.Load($reader)
-                }
-                finally {
-                    $reader.Dispose()
-                }
-                if ([string]$artifact.RelativePath -match '^runs/[^/]+/[^/]+/ssas/dmv/catalog-[0-9a-f]{16}/TMSCHEMA_(MODEL|TABLES|MEASURES|PARTITIONS|RELATIONSHIPS)\.xml$') {
-                    $payload = @(ConvertFrom-SsasHealthXmlRow -Xml $xml.OuterXml)
-                }
-                else {
-                    $payload = $xml.OuterXml
-                }
-                $parseStatus = 'Parsed'
-            }
-        }
+        $parsed = Get-SsasHealthCanonicalArtifactPayload -Path $path -RelativePath ([string]$artifact.RelativePath)
 
         [ordered]@{
             EvidenceId       = [string]$artifact.EvidenceId
@@ -79,8 +46,8 @@ function ConvertTo-SsasHealthCanonicalEvidence {
             CollectorName    = [string]$artifact.CollectorName
             CollectionMode   = [string]$artifact.CollectionMode
             Status           = [string]$artifact.Status
-            ParseStatus      = $parseStatus
-            Payload          = $payload
+            ParseStatus      = $parsed.ParseStatus
+            Payload          = $parsed.Payload
         }
     }
 

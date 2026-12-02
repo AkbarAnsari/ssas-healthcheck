@@ -7,7 +7,7 @@
   "properties": {
     "CollectorName": { "const": "Get-SsasHealthSSASDmvEvidence" },
     "CollectorVersion": { "type": "string", "minLength": 1 },
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
@@ -21,16 +21,22 @@
         "required": ["Rowset", "Required", "Status", "RowCount", "ErrorCode", "SourceCommandId"],
         "properties": {
           "Rowset": { "type": "string", "minLength": 1 },
+          "CatalogId": { "type": ["string", "null"], "pattern": "^catalog-[0-9]{4,6}$" },
           "Required": { "type": "boolean" },
-          "Status": { "enum": ["Succeeded", "Failed", "NotApplicable"] },
+          "Status": { "enum": ["Succeeded", "Failed", "NotApplicable", "Excluded"] },
           "RowCount": { "type": "integer", "minimum": 0 },
+          "EvidenceId": { "type": ["string", "null"], "pattern": "^ev-[0-9a-f]{20}$" },
+          "Sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "RedactionState": { "enum": ["Applied", "Checked", "Failed", "NotApplicable"] },
+          "ExcludedFieldCount": { "type": "integer", "minimum": 0 },
+          "RedactedFieldCount": { "type": "integer", "minimum": 0 },
           "ErrorCode": { "type": ["string", "null"] },
+          "ErrorMessage": { "type": ["string", "null"] },
           "SourceCommandId": { "type": "string", "minLength": 1 }
         },
-        "additionalProperties": true
+        "additionalProperties": false
       }
-    },
-    "OutputPath": { "type": "string", "minLength": 1 }
+    }
   },
   "additionalProperties": false
 }

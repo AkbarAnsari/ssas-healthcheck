@@ -49,6 +49,7 @@ function Get-SsasHealthSqlAgentEvidence {
         [System.Management.Automation.PSCredential] $Credential
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $catalogPath = Join-Path $PSScriptRoot '../../../queries/sql-agent/query-catalog.json'
     $catalogSchemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/sql-agent-query-catalog.schema.json'
     $evidenceSchemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/sql-agent-evidence.schema.json'
@@ -65,22 +66,15 @@ function Get-SsasHealthSqlAgentEvidence {
         jobs = @'
 SELECT
     CONVERT(nvarchar(36), j.job_id) AS JobId,
-    j.name AS JobName,
     CONVERT(bit, j.enabled) AS Enabled,
-    c.name AS CategoryName,
     CONVERT(varchar(19), j.date_created, 126) AS CreatedAtLocal,
     CONVERT(varchar(19), j.date_modified, 126) AS ModifiedAtLocal
 FROM msdb.dbo.sysjobs AS j
-LEFT JOIN msdb.dbo.syscategories AS c
-    ON c.category_id = j.category_id
-    AND c.category_class = 1
-ORDER BY j.name;
+ORDER BY j.job_id;
 '@
         schedules = @'
 SELECT
     CONVERT(nvarchar(36), j.job_id) AS JobId,
-    j.name AS JobName,
-    s.name AS ScheduleName,
     CONVERT(bit, s.enabled) AS Enabled,
     s.freq_type AS FrequencyType,
     s.freq_interval AS FrequencyInterval,
@@ -94,12 +88,11 @@ SELECT
 FROM msdb.dbo.sysjobschedules AS js
 INNER JOIN msdb.dbo.sysjobs AS j ON j.job_id = js.job_id
 INNER JOIN msdb.dbo.sysschedules AS s ON s.schedule_id = js.schedule_id
-ORDER BY j.name, s.name;
+ORDER BY j.job_id, s.schedule_id;
 '@
         'latest-history' = @'
 SELECT
     CONVERT(nvarchar(36), j.job_id) AS JobId,
-    j.name AS JobName,
     latest.run_status AS LastRunStatus,
     latest.run_date AS LastRunDate,
     latest.run_time AS LastRunTime,
@@ -118,7 +111,7 @@ OUTER APPLY (
         AND h.step_id = 0
     ORDER BY h.instance_id DESC
 ) AS latest
-ORDER BY j.name;
+ORDER BY j.job_id;
 '@
     }
     $outputRootFull = Get-SsasHealthFullPath -Path $OutputRoot
@@ -144,6 +137,8 @@ ORDER BY j.name;
         schedules = @()
         'latest-history' = @()
     }
+    # Job IDs join the three query results in memory and are replaced by opaque aliases before persistence.
+    $jobAliases = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($catalog.Queries)) {
         $queryId = [string]$entry.QueryId
         $invokeParameters = @{
@@ -162,11 +157,13 @@ ORDER BY j.name;
             switch ($queryId) {
                 'jobs' {
                     $data.jobs = @($rows | ForEach-Object {
+                            $jobId = [string]$_.JobId
+                            if (-not $jobAliases.ContainsKey($jobId)) {
+                                $jobAliases[$jobId] = 'job-{0:d4}' -f ($jobAliases.Count + 1)
+                            }
                             [pscustomobject][ordered]@{
-                                JobId = [string]$_.JobId
-                                JobName = [string]$_.JobName
+                                JobAlias = $jobAliases[$jobId]
                                 Enabled = [bool]$_.Enabled
-                                CategoryName = if ($null -eq $_.CategoryName -or $_.CategoryName -is [System.DBNull]) { $null } else { [string]$_.CategoryName }
                                 CreatedAtLocal = [string]$_.CreatedAtLocal
                                 ModifiedAtLocal = [string]$_.ModifiedAtLocal
                             }
@@ -174,10 +171,12 @@ ORDER BY j.name;
                 }
                 'schedules' {
                     $data.schedules = @($rows | ForEach-Object {
+                            $jobId = [string]$_.JobId
+                            if (-not $jobAliases.ContainsKey($jobId)) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent schedule references an unrecognized job.')
+                            }
                             [pscustomobject][ordered]@{
-                                JobId = [string]$_.JobId
-                                JobName = [string]$_.JobName
-                                ScheduleName = [string]$_.ScheduleName
+                                JobAlias = $jobAliases[$jobId]
                                 Enabled = [bool]$_.Enabled
                                 FrequencyType = [int]$_.FrequencyType
                                 FrequencyInterval = [int]$_.FrequencyInterval
@@ -193,9 +192,12 @@ ORDER BY j.name;
                 }
                 'latest-history' {
                     $data['latest-history'] = @($rows | ForEach-Object {
+                            $jobId = [string]$_.JobId
+                            if (-not $jobAliases.ContainsKey($jobId)) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history references an unrecognized job.')
+                            }
                             [pscustomobject][ordered]@{
-                                JobId = [string]$_.JobId
-                                JobName = [string]$_.JobName
+                                JobAlias = $jobAliases[$jobId]
                                 LastRunStatus = if ($null -eq $_.LastRunStatus -or $_.LastRunStatus -is [System.DBNull]) { $null } else { [int]$_.LastRunStatus }
                                 LastRunDate = if ($null -eq $_.LastRunDate -or $_.LastRunDate -is [System.DBNull]) { $null } else { [int]$_.LastRunDate }
                                 LastRunTime = if ($null -eq $_.LastRunTime -or $_.LastRunTime -is [System.DBNull]) { $null } else { [int]$_.LastRunTime }
@@ -242,12 +244,11 @@ ORDER BY j.name;
         'Succeeded'
     }
     $evidence = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
         CollectionMode = 'Direct'
-        SqlServerInstance = $SqlServerInstance
         CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
         Status = $status
         Queries = @($queryResults.ToArray())
@@ -263,12 +264,11 @@ ORDER BY j.name;
     [pscustomobject]@{
         CollectorName = 'Get-SsasHealthSqlAgentEvidence'
         CollectorVersion = '0.1.0'
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
         Status = $status
         Queries = @($queryResults.ToArray())
-        OutputPath = $evidencePath
     }
 }

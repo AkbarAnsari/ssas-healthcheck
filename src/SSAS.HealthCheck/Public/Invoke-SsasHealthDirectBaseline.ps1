@@ -199,13 +199,11 @@ function Invoke-SsasHealthDirectBaseline {
 
     $null = New-Item -ItemType Directory -Path $root -Force -ErrorAction Stop
     $inventoryPath = Join-Path $root 'inventory.csv'
+    $packageInstanceId = 'instance-0001'
     [pscustomobject]@{
         ServerId = $ServerId
-        InstanceId = $InstanceId
+        InstanceId = $packageInstanceId
         Platform = $Platform
-        AzureResourceId = $AzureResourceId
-        HostName = $ComputerName
-        SSASInstance = $Server
     } | Export-Csv -LiteralPath $inventoryPath -Encoding utf8 -ErrorAction Stop
     Write-SsasHealthJson -InputObject ([ordered]@{
         PackageSchemaVersion = '1.0.0'
@@ -219,7 +217,7 @@ function Invoke-SsasHealthDirectBaseline {
         -Server $Server `
         -ComputerName $ComputerName `
         -ServerId $ServerId `
-        -InstanceId $InstanceId `
+        -InstanceId $packageInstanceId `
         -Platform $Platform `
         -RunId $RunId `
         -OutputRoot $root `

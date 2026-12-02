@@ -11,24 +11,41 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["EvidenceId", "RunId", "Kind", "RelativePath", "SourceSha256", "Status", "ParseStatus"],
+        "required": [
+          "EvidenceId", "RunId", "ServerId", "InstanceId", "Kind", "RelativePath",
+          "SourceSha256", "CollectedAtUtc", "FileLastWriteTimeUtc", "TimestampStatus",
+          "TimestampSourceField", "OriginalTimestamp", "OriginalTimeZone", "OriginalUtcOffset",
+          "CollectorName", "CollectionMode", "Status", "ParseStatus", "Payload"
+        ],
         "properties": {
-          "EvidenceId": { "type": "string", "minLength": 1 },
+          "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
           "RunId": { "type": "string", "minLength": 1 },
           "ServerId": { "type": ["string", "null"] },
+          "InstanceId": { "type": ["string", "null"] },
           "Kind": { "type": "string", "minLength": 1 },
-          "RelativePath": { "type": "string", "minLength": 1 },
+          "RelativePath": { "type": "string", "pattern": "^(runs/[^/]+/.+|inventory\\.csv)$" },
           "SourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "CollectedAtUtc": { "type": ["string", "null"], "format": "date-time" },
-          "FileLastWriteTimeUtc": { "type": ["string", "null"], "format": "date-time" },
-          "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"] },
+          "FileLastWriteTimeUtc": { "type": "string", "format": "date-time" },
+          "TimestampStatus": {
+            "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"]
+          },
           "TimestampSourceField": { "type": ["string", "null"] },
-          "Status": { "type": "string" },
-          "ParseStatus": { "enum": ["Parsed", "MetadataOnly"] }
+          "OriginalTimestamp": { "type": ["string", "null"] },
+          "OriginalTimeZone": { "type": ["string", "null"] },
+          "OriginalUtcOffset": {
+            "type": ["string", "null"],
+            "pattern": "^[+-]\\d{2}:\\d{2}$"
+          },
+          "CollectorName": { "type": ["string", "null"] },
+          "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded"] },
+          "ParseStatus": { "enum": ["Parsed", "MetadataOnly"] },
+          "Payload": { "type": ["array", "boolean", "null", "number", "object", "string"] }
         },
-        "additionalProperties": true
+        "additionalProperties": false
       }
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

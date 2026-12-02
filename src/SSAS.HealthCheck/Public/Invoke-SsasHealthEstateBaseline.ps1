@@ -161,8 +161,10 @@ function Invoke-SsasHealthEstateBaseline {
         }
     }
     $statePath = Join-Path $logsPath 'estate-state.json'
+    $packageInventoryPath = Join-Path $root 'inventory.csv'
     $inventoryHash = Get-SsasHealthSha256 -Path $inventoryFullPath
     $rulesHash = Get-SsasHealthSha256 -Path $rulesFullPath
+    $instanceIdByServer = @{}
     $state = $null
     if ($Resume) {
         if (-not $rootExists -or -not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
@@ -176,9 +178,21 @@ function Invoke-SsasHealthEstateBaseline {
             throw [System.IO.InvalidDataException]::new('Estate resume state does not match its schema.')
         }
         $state = Read-SsasHealthJson -Path $statePath
+        $packageInventory = Read-SsasHealthInventory -Path $packageInventoryPath
+        $packageInventoryColumns = @($packageInventory[0].PSObject.Properties.Name)
+        if (@($packageInventoryColumns | Where-Object { $_ -notin @('ServerId', 'InstanceId', 'Platform') }).Count -gt 0) {
+            throw [System.IO.InvalidDataException]::new('Resume package inventory contains fields outside the privacy allowlist.')
+        }
+        foreach ($packageServer in $packageInventory) {
+            if ([string]$packageServer.InstanceId -notmatch '^instance-[0-9]{4,6}$') {
+                throw [System.IO.InvalidDataException]::new('Resume package inventory contains an invalid opaque instance alias.')
+            }
+            $instanceIdByServer[[string]$packageServer.ServerId] = [string]$packageServer.InstanceId
+        }
         if ([string]$state.RunId -cne $RunId -or
             [string]$state.InventorySha256 -cne $inventoryHash -or
-            [string]$state.RulesSha256 -cne $rulesHash) {
+            [string]$state.RulesSha256 -cne $rulesHash -or
+            [string]$state.PackageInventorySha256 -cne (Get-SsasHealthSha256 -Path $packageInventoryPath)) {
             throw [System.IO.InvalidDataException]::new('Resume RunId, inventory, or rules differ from the checkpointed run.')
         }
         $stateServerIds = @($state.Servers | ForEach-Object { [string]$_.ServerId } | Sort-Object)
@@ -191,9 +205,6 @@ function Invoke-SsasHealthEstateBaseline {
                 (Get-Item -LiteralPath $requiredPackageFile -ErrorAction Stop).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
                 throw [System.IO.InvalidDataException]::new("Resume package file is missing or unsafe: $requiredPackageFile")
             }
-        }
-        if ((Get-SsasHealthSha256 -Path (Join-Path $root 'inventory.csv')) -cne $inventoryHash) {
-            throw [System.IO.InvalidDataException]::new('Copied estate inventory changed after the checkpoint.')
         }
         $packagePath = Join-Path $root 'package.json'
         $manifestPath = Join-Path $root 'manifest.json'
@@ -269,10 +280,19 @@ function Invoke-SsasHealthEstateBaseline {
         }
 
         if (-not $Resume) {
-            Copy-Item -LiteralPath $inventoryFullPath -Destination (Join-Path $root 'inventory.csv') -ErrorAction Stop
-            if ((Get-SsasHealthSha256 -Path (Join-Path $root 'inventory.csv')) -cne $inventoryHash) {
-                throw [System.IO.InvalidDataException]::new('Copied estate inventory does not match the validated source.')
+            # Keep the package inventory stable across resume while replacing source instance identities with aliases.
+            $packageInventory = for ($index = 0; $index -lt $inventory.Count; $index++) {
+                $server = $inventory[$index]
+                $instanceAlias = 'instance-{0:d4}' -f ($index + 1)
+                $instanceIdByServer[[string]$server.ServerId] = $instanceAlias
+                [pscustomobject]@{
+                    ServerId = [string]$server.ServerId
+                    InstanceId = $instanceAlias
+                    Platform = [string]$server.Platform
+                }
             }
+            $packageInventory | Export-Csv -LiteralPath $packageInventoryPath -Encoding utf8 -ErrorAction Stop
+            $packageInventoryHash = Get-SsasHealthSha256 -Path $packageInventoryPath
             Write-SsasHealthJson -InputObject ([ordered]@{
                     PackageSchemaVersion = '1.0.0'
                     PackageVersion = '0.1.0'
@@ -292,9 +312,10 @@ function Invoke-SsasHealthEstateBaseline {
                 }
             }
             $state = [ordered]@{
-                SchemaVersion = '1.0.0'
+                SchemaVersion = '1.1.0'
                 RunId = $RunId
                 InventorySha256 = $inventoryHash
+                PackageInventorySha256 = $packageInventoryHash
                 RulesSha256 = $rulesHash
                 Status = 'Running'
                 CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -390,7 +411,7 @@ function Invoke-SsasHealthEstateBaseline {
                     Server = [string]$server.SSASInstance
                     ComputerName = [string]$server.HostName
                     ServerId = [string]$server.ServerId
-                    InstanceId = [string]$server.InstanceId
+                    InstanceId = [string]$instanceIdByServer[[string]$server.ServerId]
                     Platform = [string]$server.Platform
                     RunId = $RunId
                     OutputRoot = $root

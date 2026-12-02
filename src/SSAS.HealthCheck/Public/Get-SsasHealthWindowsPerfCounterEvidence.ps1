@@ -46,6 +46,7 @@ function Get-SsasHealthWindowsPerfCounterEvidence {
         [string] $OutputRoot
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $catalogPath = Join-Path $PSScriptRoot '../../../queries/perf/windows-counters.json'
     $schemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/windows-perf-counters.schema.json'
     if (-not (Test-Path -LiteralPath $catalogPath -PathType Leaf)) {
@@ -113,7 +114,7 @@ function Get-SsasHealthWindowsPerfCounterEvidence {
                 CounterId = [string]$counter.CounterId
                 TimestampUtc = $timestamp
                 SampleWindowSeconds = $sampleWindowSeconds
-                InstanceName = if ([string]::IsNullOrWhiteSpace([string]$sample.InstanceName)) { $null } else { [string]$sample.InstanceName }
+                InstanceName = $null
                 Value = $value
                 Unit = [string]$counter.Unit
             })
@@ -149,7 +150,7 @@ function Get-SsasHealthWindowsPerfCounterEvidence {
         'Partial'
     }
     $evidence = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
@@ -170,7 +171,7 @@ function Get-SsasHealthWindowsPerfCounterEvidence {
     [pscustomobject]@{
         CollectorName = 'Get-SsasHealthWindowsPerfCounterEvidence'
         CollectorVersion = '0.1.0'
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId

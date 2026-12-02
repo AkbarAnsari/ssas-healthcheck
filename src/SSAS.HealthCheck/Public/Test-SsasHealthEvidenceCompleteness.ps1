@@ -36,29 +36,12 @@ function Test-SsasHealthEvidenceCompleteness {
     $requirements = Read-SsasHealthEvidenceRequirementCatalog
     $serverResults = foreach ($server in $inventory | Sort-Object ServerId) {
         $allServerArtifacts = @($manifest.Artifacts | Where-Object ServerId -eq $server.ServerId)
-        $serverArtifacts = @($allServerArtifacts | Where-Object Status -eq 'Succeeded')
-        $capabilities = @(Get-SsasHealthCapabilityResult -Server $server -Artifacts $allServerArtifacts -Requirements $requirements)
-        $kinds = @($capabilities | Where-Object Status -eq 'Complete' | ForEach-Object Id)
-        $excludedKinds = @($allServerArtifacts | Where-Object Status -eq 'Excluded' | ForEach-Object Kind | Sort-Object -Unique)
-        $missing = @($capabilities | Where-Object Status -ne 'Complete' | ForEach-Object Id)
-
-        [pscustomobject]@{
-            ServerId        = [string]$server.ServerId
-            InstanceId      = [string]$server.InstanceId
-            Platform        = [string]$server.Platform
-            Status          = if ($missing.Count -eq 0) { 'Complete' } else { 'Incomplete' }
-            ArtifactCount   = $serverArtifacts.Count
-            ExcludedKinds   = $excludedKinds
-            PresentKinds    = $kinds
-            MissingKinds    = $missing
-            Capabilities    = $capabilities
-            EvidenceIds     = @($serverArtifacts | ForEach-Object EvidenceId | Sort-Object)
-        }
+        Get-SsasHealthServerCompleteness -Server $server -Artifacts $allServerArtifacts -Requirements $requirements
     }
 
     $overallStatus = if (@($serverResults | Where-Object Status -eq 'Incomplete').Count -gt 0) { 'Incomplete' } else { 'Complete' }
     $result = [pscustomobject]@{
-        CompletenessSchemaVersion = '1.0.0'
+        CompletenessSchemaVersion = '1.1.0'
         RunId                     = [string]$manifest.RunId
         Status                    = $overallStatus
         ManifestVerified          = $true

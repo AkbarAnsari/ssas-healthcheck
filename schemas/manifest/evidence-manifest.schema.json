@@ -3,17 +3,19 @@
   "$id": "https://ssas-healthcheck.invalid/schemas/manifest/evidence-manifest.schema.json",
   "title": "EvidenceManifest",
   "type": "object",
-  "required": ["ManifestVersion", "RunId", "ArtifactCount", "Artifacts"],
+  "required": ["ManifestVersion", "RunId", "ArtifactCount", "Artifacts", "PrivacyPolicyVersion", "PrivacyValidationStatus"],
   "properties": {
-    "ManifestVersion": { "const": "1.0.0" },
+    "ManifestVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "ManifestCreatedAtUtc": { "type": "string", "format": "date-time" },
     "ArtifactCount": { "type": "integer", "minimum": 0 },
+    "PrivacyPolicyVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "PrivacyValidationStatus": { "const": "Passed" },
     "Artifacts": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["EvidenceId", "RelativePath", "RunId", "Sha256", "SizeBytes", "Status", "Kind"],
+        "required": ["EvidenceId", "RelativePath", "RunId", "Sha256", "SizeBytes", "Status", "Kind", "PrivacyPolicyVersion", "PrivacyValidationStatus", "RedactionApplied", "RedactedFieldCount", "ExcludedFieldCount", "PseudonymizationApplied", "SensitiveContentFindingCount", "PrivacyReasonCodes"],
         "properties": {
           "EvidenceId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" },
           "RelativePath": { "type": "string", "minLength": 1 },
@@ -29,6 +31,14 @@
           "OriginalUtcOffset": { "type": ["string", "null"], "pattern": "^[+-]\\d{2}:\\d{2}$" },
           "TimestampStatus": { "enum": ["DeclaredValid", "Missing", "Invalid", "Uninspected", "NotInspected"] },
           "TimestampSourceField": { "type": ["string", "null"] },
+          "PrivacyPolicyVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+          "PrivacyValidationStatus": { "const": "Passed" },
+          "RedactionApplied": { "type": "boolean" },
+          "RedactedFieldCount": { "type": "integer", "minimum": 0 },
+          "ExcludedFieldCount": { "type": "integer", "minimum": 0 },
+          "PseudonymizationApplied": { "type": "boolean" },
+          "SensitiveContentFindingCount": { "type": "integer", "minimum": 0 },
+          "PrivacyReasonCodes": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]+$" } },
           "ExclusionReason": { "type": "string", "minLength": 1 },
           "StatusReason": { "type": "string", "minLength": 1 }
         },

@@ -42,6 +42,7 @@ function Get-SsasHealthSSASXEventEvidence {
         [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $paths = Get-SsasHealthXEventCapturePath `
         -OutputRoot $OutputRoot `
         -RunId $RunId `
@@ -130,7 +131,7 @@ function Get-SsasHealthSSASXEventEvidence {
         $startedAtUtc = [DateTime]::UtcNow.ToString('o')
         Wait-SsasHealthXEventCaptureDuration -DurationSeconds $DurationSeconds -CancellationToken $CancellationToken
 
-        $ringBufferQuery = "SELECT * FROM `$SYSTEM.DISCOVER_RING_BUFFERS WHERE SESSION_NAME = '$sessionName'"
+        $ringBufferQuery = "SELECT SESSION_NAME, EVENT_NAME, EVENT_CREATION_TIME FROM `$SYSTEM.DISCOVER_RING_BUFFERS WHERE SESSION_NAME = '$sessionName'"
         $response = Invoke-ASCmd @invokeParameters -Query $ringBufferQuery
         if ($response -isnot [string]) {
             $response = @($response) -join [Environment]::NewLine

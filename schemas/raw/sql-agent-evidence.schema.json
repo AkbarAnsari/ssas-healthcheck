@@ -3,14 +3,13 @@
   "$id": "https://ssas-healthcheck.invalid/schemas/raw/sql-agent-evidence.schema.json",
   "title": "SQL Agent baseline evidence",
   "type": "object",
-  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "SqlServerInstance", "CapturedAtUtc", "Status", "Queries", "Jobs", "Schedules", "LatestHistory"],
+  "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "CapturedAtUtc", "Status", "Queries", "Jobs", "Schedules", "LatestHistory"],
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "const": "Direct" },
-    "SqlServerInstance": { "type": "string", "minLength": 1 },
     "CapturedAtUtc": { "type": "string", "format": "date-time" },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
     "Queries": {
@@ -34,12 +33,10 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["JobId", "JobName", "Enabled", "CategoryName", "CreatedAtLocal", "ModifiedAtLocal"],
+        "required": ["JobAlias", "Enabled", "CreatedAtLocal", "ModifiedAtLocal"],
         "properties": {
-          "JobId": { "type": "string", "format": "uuid" },
-          "JobName": { "type": "string" },
+          "JobAlias": { "type": "string", "pattern": "^job-[0-9]{4,6}$" },
           "Enabled": { "type": "boolean" },
-          "CategoryName": { "type": ["string", "null"] },
           "CreatedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" },
           "ModifiedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" }
         },
@@ -50,11 +47,9 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["JobId", "JobName", "ScheduleName", "Enabled", "FrequencyType", "FrequencyInterval", "SubdayFrequencyType", "SubdayFrequencyInterval", "RecurrenceFactor", "ActiveStartDate", "ActiveStartTime", "NextRunDate", "NextRunTime"],
+        "required": ["JobAlias", "Enabled", "FrequencyType", "FrequencyInterval", "SubdayFrequencyType", "SubdayFrequencyInterval", "RecurrenceFactor", "ActiveStartDate", "ActiveStartTime", "NextRunDate", "NextRunTime"],
         "properties": {
-          "JobId": { "type": "string", "format": "uuid" },
-          "JobName": { "type": "string" },
-          "ScheduleName": { "type": "string" },
+          "JobAlias": { "type": "string", "pattern": "^job-[0-9]{4,6}$" },
           "Enabled": { "type": "boolean" },
           "FrequencyType": { "type": "integer" },
           "FrequencyInterval": { "type": "integer" },
@@ -73,10 +68,9 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["JobId", "JobName", "LastRunStatus", "LastRunDate", "LastRunTime", "LastRunDuration", "RetriesAttempted"],
+        "required": ["JobAlias", "LastRunStatus", "LastRunDate", "LastRunTime", "LastRunDuration", "RetriesAttempted"],
         "properties": {
-          "JobId": { "type": "string", "format": "uuid" },
-          "JobName": { "type": "string" },
+          "JobAlias": { "type": "string", "pattern": "^job-[0-9]{4,6}$" },
           "LastRunStatus": { "type": ["integer", "null"], "minimum": 0, "maximum": 4 },
           "LastRunDate": { "type": ["integer", "null"] },
           "LastRunTime": { "type": ["integer", "null"] },

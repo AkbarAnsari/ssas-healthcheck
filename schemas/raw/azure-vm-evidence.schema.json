@@ -11,7 +11,6 @@
     "CollectionMode",
     "CaptureId",
     "EvidenceKind",
-    "ResourceId",
     "CapturedAtUtc",
     "Status",
     "Region",
@@ -22,17 +21,13 @@
     "ErrorCode"
   ],
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
     "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "EvidenceKind": { "const": "azure" },
-    "ResourceId": {
-      "type": "string",
-      "pattern": "^/subscriptions/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/resourceGroups/[A-Za-z0-9._()\\-]{1,90}/providers/Microsoft\\.Compute/virtualMachines/[A-Za-z0-9._-]{1,64}$"
-    },
     "CapturedAtUtc": { "type": "string", "format": "date-time" },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
     "Region": { "type": ["string", "null"], "maxLength": 64 },

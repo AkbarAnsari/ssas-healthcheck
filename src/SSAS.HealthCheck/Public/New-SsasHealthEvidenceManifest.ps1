@@ -93,6 +93,7 @@ function New-SsasHealthEvidenceManifest {
             throw [System.IO.InvalidDataException]::new("Evidence artifacts cannot be symbolic links or reparse points: $($file.FullName)")
         }
         $relativePath = Get-SsasHealthRelativePath -Root $root -Path $file.FullName
+        $privacyResult = Assert-SsasHealthPrivacyEvidence -Path $file.FullName -RelativePath $relativePath
         $segments = $relativePath -split '/'
         $serverId = $null
         if ($segments[0] -eq 'runs') {
@@ -120,7 +121,7 @@ function New-SsasHealthEvidenceManifest {
                 CollectorName   = [System.IO.Path]::GetFileNameWithoutExtension($file.Name)
                 CollectorVersion = $CollectorVersion
                 CollectionMode  = $CollectionMode
-                SourceCommandId = if ($relativePath -match '/ssas/dmv/(?:catalog-[a-f0-9]{16}/)?([^/]+)\.(xml|json|csv)$') {
+                SourceCommandId = if ($relativePath -match '/ssas/dmv/(?:catalog-[0-9]{4,6}/)?([^/]+)\.(xml|json|csv)$') {
                     "DMV-$([System.IO.Path]::GetFileNameWithoutExtension($relativePath))-v1"
                 } else { $null }
                 SchemaVersion   = '1.0.0'
@@ -137,17 +138,32 @@ function New-SsasHealthEvidenceManifest {
                 ErrorCode       = $null
                 ErrorMessage    = $null
                 RedactionState  = if ($CollectionMode -eq 'Direct' -and $relativePath -match '/ssas/dmv/') { 'Applied' } else { 'Unknown' }
+                PrivacyPolicyVersion = $privacyResult.PolicyVersion
+                PrivacyValidationStatus = $privacyResult.ValidationStatus
+                RedactionApplied = $privacyResult.RedactionApplied
+                RedactedFieldCount = $privacyResult.RedactedFieldCount
+                ExcludedFieldCount = $privacyResult.ExcludedFieldCount
+                PseudonymizationApplied = $privacyResult.PseudonymizationApplied
+                SensitiveContentFindingCount = $privacyResult.SensitiveContentFindingCount
+                PrivacyReasonCodes = @($privacyResult.PrivacyReasonCodes)
                 Kind            = Get-SsasHealthArtifactKind -RelativePath $relativePath
             })
     }
 
     $manifest = [ordered]@{
-        ManifestVersion = '1.0.0'
+        ManifestVersion = '1.1.0'
         RunId           = $RunId
         ManifestCreatedAtUtc = [DateTime]::UtcNow.ToString('o')
         ArtifactCount   = $artifacts.Count
+        PrivacyPolicyVersion = [string](Get-SsasHealthPrivacyPolicy).Policy.PolicyVersion
+        PrivacyValidationStatus = 'Passed'
         Artifacts       = @($artifacts.ToArray())
     }
+    $privacyPolicy = (Get-SsasHealthPrivacyPolicy).Policy
+    Assert-SsasHealthPrivacyObject -Value $manifest -Policy $privacyPolicy `
+        -ArtifactPath 'manifest.json' -FieldPath '$'
+    Assert-SsasHealthPrivacyObject -Value $package -Policy $privacyPolicy `
+        -ArtifactPath 'package.json' -FieldPath '$'
 
     if ($PSCmdlet.ShouldProcess($root, 'Write evidence manifest and bind its SHA-256 in package metadata')) {
         Write-SsasHealthJson -InputObject $manifest -Path $manifestPath

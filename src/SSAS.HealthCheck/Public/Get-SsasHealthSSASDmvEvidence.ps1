@@ -50,12 +50,14 @@ function Get-SsasHealthSSASDmvEvidence {
         [System.Management.Automation.PSCredential] $Credential
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $queryCatalogPath = Join-Path $PSScriptRoot '../../../queries/dmv/rowsets.json'
     if (-not (Test-Path -LiteralPath $queryCatalogPath -PathType Leaf)) {
         throw [System.IO.FileNotFoundException]::new("Reviewed DMV rowset catalog is missing: $queryCatalogPath")
     }
     $catalog = Read-SsasHealthJson -Path $queryCatalogPath
     Assert-SsasHealthDmvQueryCatalog -Catalog $catalog
+    $privacy = Get-SsasHealthPrivacyPolicy
 
     $outputRootFull = Get-SsasHealthFullPath -Path $OutputRoot
     $evidencePath = Join-Path $outputRootFull "runs/$RunId/$ServerId/ssas/dmv"
@@ -98,13 +100,7 @@ function Get-SsasHealthSSASDmvEvidence {
         if ($discoveryResponse -isnot [string]) {
             $discoveryResponse = @($discoveryResponse) -join [Environment]::NewLine
         }
-        $redactedDiscovery = ConvertTo-SsasHealthRedactedXml -Xml ([string]$discoveryResponse)
-        [System.IO.File]::WriteAllText(
-            (Join-Path $evidencePath 'DISCOVER_SCHEMA_ROWSETS.xml'),
-            $redactedDiscovery.Xml,
-            [System.Text.UTF8Encoding]::new($false)
-        )
-        $discoveredRows = @(ConvertFrom-SsasHealthXmlRow -Xml $redactedDiscovery.Xml)
+        $discoveredRows = @(ConvertFrom-SsasHealthXmlRow -Xml ([string]$discoveryResponse))
     }
     catch {
         $exceptionType = $_.Exception.GetType().FullName
@@ -129,11 +125,34 @@ function Get-SsasHealthSSASDmvEvidence {
 
     $results = [System.Collections.Generic.List[object]]::new()
     $catalogNames = @()
+    # Catalog names are query selectors kept in memory; evidence paths and provenance use only opaque aliases.
+    $catalogAliases = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $catalogIds = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($catalog.Rowsets)) {
         $rowset = [string]$entry.Rowset
+        $privacyRowset = Get-SsasHealthAllowedDmvField -Rowset $rowset -Allowlists $privacy.Allowlists
+        if (@($privacyRowset.AllowedFields).Count -eq 0) {
+            $results.Add([pscustomobject]@{
+                    Rowset = $rowset
+                    CatalogId = $null
+                    Required = [bool]$entry.Required
+                    Status = 'Excluded'
+                    RowCount = 0
+                    EvidenceId = $null
+                    Sha256 = $null
+                    RedactionState = 'Applied'
+                    ExcludedFieldCount = 0
+                    RedactedFieldCount = 0
+                    ErrorCode = 'ExcludedByPrivacyPolicy'
+                    ErrorMessage = 'Rowset excluded by the privacy policy.'
+                    SourceCommandId = "DMV-$rowset-v1"
+                })
+            continue
+        }
         if (-not $supported.Contains($rowset)) {
             $results.Add([pscustomobject]@{
                     Rowset = $rowset
+                    CatalogId = $null
                     Required = [bool]$entry.Required
                     Status = 'NotApplicable'
                     RowCount = 0
@@ -151,6 +170,7 @@ function Get-SsasHealthSSASDmvEvidence {
         if ($isCatalogScoped -and $targets.Count -eq 0) {
             $results.Add([pscustomobject]@{
                     Rowset = $rowset
+                    CatalogId = $null
                     Required = [bool]$entry.Required
                     Status = 'NotApplicable'
                     RowCount = 0
@@ -162,16 +182,25 @@ function Get-SsasHealthSSASDmvEvidence {
             continue
         }
 
-        $query = "SELECT * FROM `$SYSTEM.$rowset"
+        # Build projections only from schema-validated policy fields, never from response or caller input.
+        $queryColumns = @($privacyRowset.AllowedFields | ForEach-Object { [string]$_ })
+        $query = "SELECT $($queryColumns -join ', ') FROM `$SYSTEM.$rowset"
+        if ($rowset -eq 'DISCOVER_PROPERTIES') {
+            $propertyNames = @($privacyRowset.AllowedPropertyNames | ForEach-Object {
+                    "'" + ([string]$_).Replace("'", "''") + "'"
+                })
+            $query += " WHERE PropertyName IN ($($propertyNames -join ', '))"
+        }
         foreach ($targetCatalog in $targets) {
             $catalogName = if (-not [string]::IsNullOrWhiteSpace([string]$targetCatalog)) { [string]$targetCatalog } else { $null }
-            $rowsetOutputPath = if ($catalogName) {
-                Join-Path $evidencePath (Get-SsasHealthSafeCatalogDirectoryName -CatalogName $catalogName)
+            $catalogId = if ($catalogName) { [string]$catalogIds[$catalogName] } else { $null }
+            $rowsetOutputPath = if ($catalogId) {
+                Join-Path $evidencePath $catalogId
             }
             else {
                 $evidencePath
             }
-            if ($catalogName) {
+            if ($catalogId) {
                 $null = New-Item -ItemType Directory -Path $rowsetOutputPath -Force -ErrorAction Stop
             }
             $queryParameters = @{} + $invokeParameters
@@ -187,11 +216,24 @@ function Get-SsasHealthSSASDmvEvidence {
                 if ($response -isnot [string]) {
                     $response = @($response) -join [Environment]::NewLine
                 }
-                $redactedResponse = ConvertTo-SsasHealthRedactedXml -Xml ([string]$response)
+                if ($rowset -eq 'DBSCHEMA_CATALOGS') {
+                    $catalogRows = @(ConvertFrom-SsasHealthXmlRow -Xml ([string]$response))
+                    $catalogNames = @($catalogRows |
+                        ForEach-Object { [string]$_.CATALOG_NAME } |
+                        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                        Sort-Object -Unique)
+                    for ($index = 0; $index -lt $catalogNames.Count; $index++) {
+                        $alias = 'catalog-{0:d4}' -f ($index + 1)
+                        $catalogAliases[$catalogNames[$index]] = $alias
+                        $catalogIds[$catalogNames[$index]] = $alias
+                    }
+                }
+                $redactedResponse = Protect-SsasHealthDmvXml -Xml ([string]$response) -Rowset $rowset `
+                    -Allowlists $privacy.Allowlists -Policy $privacy.Policy -CatalogAliases $catalogAliases
                 $rawXml = $redactedResponse.Xml
                 [System.IO.File]::WriteAllText($rawPath, $rawXml, [System.Text.UTF8Encoding]::new($false))
                 $rawWritten = $true
-                $redactionState = $redactedResponse.RedactionState
+                $redactionState = if ($redactedResponse.RedactionApplied) { 'Applied' } else { 'Checked' }
                 $hash = Get-SsasHealthSha256 -Path $rawPath
                 $normalizedRows = @(ConvertFrom-SsasHealthXmlRow -Xml $rawXml)
                 $jsonPath = Join-Path $rowsetOutputPath "$rowset.json"
@@ -204,12 +246,6 @@ function Get-SsasHealthSSASDmvEvidence {
                     [System.IO.File]::WriteAllText($csvPath, '', [System.Text.UTF8Encoding]::new($false))
                 }
 
-                if ($rowset -eq 'DBSCHEMA_CATALOGS') {
-                    $catalogNames = @($normalizedRows |
-                        ForEach-Object { [string]$_.CATALOG_NAME } |
-                        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
-                        Sort-Object -Unique)
-                }
                 $relativeRawPath = Get-SsasHealthRelativePath -Root $outputRootFull -Path $rawPath
                 $idBytes = [System.Security.Cryptography.SHA256]::HashData(
                     [System.Text.Encoding]::UTF8.GetBytes("$relativeRawPath`n$hash")
@@ -217,16 +253,15 @@ function Get-SsasHealthSSASDmvEvidence {
                 $evidenceId = 'ev-' + [Convert]::ToHexString($idBytes).ToLowerInvariant().Substring(0, 20)
                 $results.Add([pscustomobject]@{
                         Rowset = $rowset
-                        CatalogName = $catalogName
-                        RedactionState = $redactedResponse.RedactionState
+                        CatalogId = $catalogId
+                        RedactionState = $redactionState
+                        ExcludedFieldCount = $redactedResponse.ExcludedFieldCount
+                        RedactedFieldCount = $redactedResponse.RedactedFieldCount
                         Required = [bool]$entry.Required
                         Status = 'Succeeded'
                         RowCount = $normalizedRows.Count
                         EvidenceId = $evidenceId
                         Sha256 = $hash
-                        RawPath = $rawPath
-                        JsonPath = $jsonPath
-                        CsvPath = $csvPath
                         ErrorCode = $null
                         ErrorMessage = $null
                         SourceCommandId = "DMV-$rowset-v1"
@@ -236,8 +271,10 @@ function Get-SsasHealthSSASDmvEvidence {
                 $exceptionType = $_.Exception.GetType().FullName
                 $results.Add([pscustomobject]@{
                         Rowset = $rowset
-                        CatalogName = $catalogName
+                        CatalogId = $catalogId
                         RedactionState = $redactionState
+                        ExcludedFieldCount = 0
+                        RedactedFieldCount = 0
                         Required = [bool]$entry.Required
                         Status = 'Failed'
                         RowCount = 0
@@ -245,7 +282,6 @@ function Get-SsasHealthSSASDmvEvidence {
                         ErrorCode = $exceptionType
                         ErrorMessage = 'Read-only rowset query or normalization failed; details were not serialized.'
                         Sha256 = if ($rawWritten) { Get-SsasHealthSha256 -Path $rawPath } else { $null }
-                        RawPath = if ($rawWritten) { $rawPath } else { $null }
                         SourceCommandId = "DMV-$rowset-v1"
                     })
                 $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
@@ -272,7 +308,7 @@ function Get-SsasHealthSSASDmvEvidence {
     $collection = [pscustomobject]@{
         CollectorName = 'Get-SsasHealthSSASDmvEvidence'
         CollectorVersion = '0.1.0'
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
@@ -280,7 +316,6 @@ function Get-SsasHealthSSASDmvEvidence {
         Status = $overallStatus
         CollectedAtUtc = [DateTime]::UtcNow.ToString('o')
         Rowsets = @($results.ToArray())
-        OutputPath = $evidencePath
     }
     Write-SsasHealthJson -InputObject $collection -Path (Join-Path $evidencePath 'collector-status.json')
     $collection

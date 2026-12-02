@@ -65,10 +65,12 @@ function New-SsasHealthAssessmentAdvisory {
     }
 
     $ruleDocument = Read-SsasHealthJson -Path $rulesFullPath
-    $ruleResults = Read-SsasHealthJson -Path $ruleResultsFullPath
+    $ruleResults = Read-SsasHealthVerifiedRuleResultSet `
+        -RuleResultsPath $ruleResultsFullPath `
+        -VerifiedCanonical $verified
     if ([string]$ruleResults.RunId -cne [string]$canonical.RunId -or
         [string]$ruleDocument.SchemaVersion -cne '1.0.0' -or
-        [string]$ruleResults.RuleResultSchemaVersion -cne '1.0.0') {
+        [string]$ruleResults.RuleResultSchemaVersion -cne '1.1.0') {
         throw [System.IO.InvalidDataException]::new('Findings inputs do not share the verified RunId or supported schema versions.')
     }
 
@@ -164,6 +166,7 @@ function New-SsasHealthAssessmentAdvisory {
         $finding = [ordered]@{
             FindingId = $findingId
             ServerId = [string]$result.ServerId
+            InstanceId = [string]$server.InstanceId
             RuleId = [string]$result.RuleId
             Title = [string]$rule.Title
             Description = $description
@@ -177,6 +180,7 @@ function New-SsasHealthAssessmentAdvisory {
                 RecommendationId = $recommendationId
                 FindingId = $findingId
                 ServerId = [string]$result.ServerId
+                InstanceId = [string]$server.InstanceId
                 RuleId = [string]$result.RuleId
                 Priority = [string]$priorityBySeverity[[string]$rule.Severity]
                 Text = $recommendationText
@@ -190,12 +194,12 @@ function New-SsasHealthAssessmentAdvisory {
         throw [System.IO.InvalidDataException]::new('Rule result set does not include exactly one result per inventory server and rule.')
     }
     $findingDocument = [ordered]@{
-        FindingSchemaVersion = '1.0.0'
+        FindingSchemaVersion = '1.1.0'
         RunId = [string]$canonical.RunId
         Findings = @($findings.ToArray())
     }
     $recommendationDocument = [ordered]@{
-        RecommendationSchemaVersion = '1.0.0'
+        RecommendationSchemaVersion = '1.1.0'
         RunId = [string]$canonical.RunId
         Recommendations = @($recommendations.ToArray())
     }

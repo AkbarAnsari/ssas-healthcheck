@@ -32,7 +32,7 @@ function ConvertTo-SsasHealthModelInventory {
 
     $groups = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($record in $Evidence) {
-        if ([string]$record.RelativePath -notmatch '^runs/[^/]+/(?<server>[^/]+)/ssas/dmv/(?<catalog>catalog-[0-9a-f]{16})/(?<rowset>TMSCHEMA_(MODEL|TABLES|MEASURES|PARTITIONS|RELATIONSHIPS))\.xml$') {
+        if ([string]$record.RelativePath -notmatch '^runs/[^/]+/(?<server>[^/]+)/ssas/dmv/(?<catalog>catalog-[0-9]{4,6})/(?<rowset>TMSCHEMA_(MODEL|TABLES|MEASURES|PARTITIONS|RELATIONSHIPS))\.xml$') {
             continue
         }
 

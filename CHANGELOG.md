@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added server-partitioned assessment validation: completeness, RuleResults,
+  triage, findings, recommendations, and reports now verify same-server
+  `ServerId`/`InstanceId` associations and canonical EvidenceIds. Cross-server
+  records fail closed, and deterministic recomputation prevents one server from
+  changing another server's score, confidence, or triage decision. RuleResult
+  empty-evidence behavior is explicit through `EvidenceAssociation`; changed
+  completeness, rule-result, finding, and recommendation contracts use 1.1.0.
 - Renamed the module, commands, schemas, packaging, and examples to customer-neutral identifiers. Existing scripts must use the new names, and packages with previous collector identifiers require new collection; raw evidence must not be rewritten.
 
 ## 0.1.0 - 2026-11-26

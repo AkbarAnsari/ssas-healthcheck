@@ -88,6 +88,7 @@ function New-SsasHealthEstateComparisonReport {
     $inputFiles = [ordered]@{
         Canonical = Join-Path $normalizedRoot 'canonical-evidence.json'
         Completeness = Join-Path $normalizedRoot 'completeness.json'
+        RuleResults = Join-Path $normalizedRoot 'rule-results.json'
         ModelInventory = Join-Path $normalizedRoot 'model-inventory.json'
         Triage = Join-Path $normalizedRoot 'triage.json'
     }
@@ -104,6 +105,7 @@ function New-SsasHealthEstateComparisonReport {
     $schemaChecks = @(
         @{ Path = $inputFiles.Canonical; Schema = (Join-Path $schemaRoot 'canonical-evidence.schema.json'); Name = 'canonical evidence' },
         @{ Path = $inputFiles.Completeness; Schema = (Join-Path $schemaRoot 'completeness.schema.json'); Name = 'completeness' },
+        @{ Path = $inputFiles.RuleResults; Schema = (Join-Path $schemaRoot 'rule-results.schema.json'); Name = 'rule results' },
         @{ Path = $inputFiles.ModelInventory; Schema = (Join-Path $schemaRoot 'model-inventory.schema.json'); Name = 'model inventory' },
         @{ Path = $inputFiles.Triage; Schema = (Join-Path $schemaRoot 'triage.schema.json'); Name = 'triage' }
     )
@@ -120,11 +122,27 @@ function New-SsasHealthEstateComparisonReport {
         }
     }
 
-    $canonical = Read-SsasHealthJson -Path $inputFiles.Canonical
-    $completeness = Read-SsasHealthJson -Path $inputFiles.Completeness
+    $verifiedCanonical = Read-SsasHealthVerifiedCanonicalEvidence -CanonicalPath $inputFiles.Canonical
+    $canonical = $verifiedCanonical.Canonical
+    $completeness = Read-SsasHealthVerifiedCompleteness `
+        -CompletenessPath $inputFiles.Completeness `
+        -VerifiedCanonical $verifiedCanonical
+    $ruleResults = Read-SsasHealthVerifiedRuleResultSet `
+        -RuleResultsPath $inputFiles.RuleResults `
+        -VerifiedCanonical $verifiedCanonical
     $modelInventory = Read-SsasHealthJson -Path $inputFiles.ModelInventory
-    $triage = Read-SsasHealthJson -Path $inputFiles.Triage
+    $triage = Read-SsasHealthVerifiedTriage `
+        -TriagePath $inputFiles.Triage `
+        -Completeness $completeness `
+        -RuleResults $ruleResults
     $manifest = Read-SsasHealthJson -Path (Join-Path $root 'manifest.json')
+    $expectedModelInventory = ConvertTo-SsasHealthModelInventory `
+        -RunId ([string]$manifest.RunId) `
+        -Evidence @($canonical.Evidence)
+    if (-not (Test-SsasHealthCanonicalValueEqual -Expected $expectedModelInventory -Actual $modelInventory)) {
+        throw [System.IO.InvalidDataException]::new('Estate comparison model inventory does not match the verified canonical evidence.')
+    }
+    $modelInventory = $expectedModelInventory
     if ([string]$canonical.RunId -cne [string]$manifest.RunId -or
         [string]$completeness.RunId -cne [string]$manifest.RunId -or
         [string]$modelInventory.RunId -cne [string]$manifest.RunId -or

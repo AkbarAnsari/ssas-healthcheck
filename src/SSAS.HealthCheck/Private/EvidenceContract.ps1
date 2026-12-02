@@ -69,7 +69,7 @@ function Get-SsasHealthCapabilityResult {
             $matching = @($Artifacts | Where-Object {
                     $relative = [string]$_.RelativePath
                     if ($capability.SourceType -eq 'Rowset') {
-                        $relative -match ('^runs/[^/]+/[^/]+/ssas/dmv/(?:catalog-[0-9a-f]{16}/)?' +
+                        $relative -match ('^runs/[^/]+/[^/]+/ssas/dmv/(?:catalog-[0-9]{4,6}/)?' +
                             [regex]::Escape([string]$source) + '\.xml$')
                     }
                     else {
@@ -156,7 +156,7 @@ function Read-SsasHealthSourceStatusDocument {
         $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($row in @($document.Rowsets)) {
             $name = [string]$row.Rowset
-            $key = "$name`n$($row.CatalogName)"
+            $key = "$name`n$($row.CatalogId)"
             if (-not $rowsetDefinitions.ContainsKey($name) -or -not $seen.Add($key) -or
                 [bool]$row.Required -ne $rowsetDefinitions[$name] -or
                 [string]$row.SourceCommandId -cne "DMV-$name-v1") {
@@ -200,7 +200,7 @@ function Get-SsasHealthArtifactSourceStatus {
     $localPath = $RelativePath.Substring("runs/$RunId/$ServerId/".Length)
     $status = 'Partial'
     $collectorName = $null
-    if ($localPath -match '^ssas/dmv/(?:catalog-[0-9a-f]{16}/)?([^/]+)\.xml$') {
+    if ($localPath -match '^ssas/dmv/(?:catalog-[0-9]{4,6}/)?([^/]+)\.xml$') {
         $rowset = $Matches[1]
         $collectorName = 'SSASDmv'
         $statusPath = Join-Path $serverRoot 'ssas/dmv/collector-status.json'
@@ -209,11 +209,10 @@ function Get-SsasHealthArtifactSourceStatus {
         if ($source) {
             $rows = @($source.Rowsets | Where-Object {
                     [string]$_.Rowset -eq $rowset -and
-                    $(if ($localPath -match '^ssas/dmv/(catalog-[0-9a-f]{16})/') {
-                            -not [string]::IsNullOrWhiteSpace([string]$_.CatalogName) -and
-                                (Get-SsasHealthSafeCatalogDirectoryName -CatalogName ([string]$_.CatalogName)) -eq $Matches[1]
+                    $(if ($localPath -match '^ssas/dmv/(catalog-[0-9]{4,6})/') {
+                            [string]$_.CatalogId -ceq $Matches[1]
                         } else {
-                            [string]::IsNullOrWhiteSpace([string]$_.CatalogName)
+                            [string]::IsNullOrWhiteSpace([string]$_.CatalogId)
                         })
                 })
             if ($rows.Count -eq 1) {

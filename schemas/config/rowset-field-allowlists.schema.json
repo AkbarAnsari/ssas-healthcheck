@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/config/rowset-field-allowlists.schema.json",
+  "title": "SSAS DMV rowset privacy allowlists",
+  "type": "object",
+  "required": ["PolicyVersion", "Rowsets"],
+  "properties": {
+    "PolicyVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "Rowsets": {
+      "type": "array",
+      "minItems": 18,
+      "items": {
+        "type": "object",
+        "required": ["Name", "AllowedFields", "FieldJustifications", "ReportFields", "LogFields", "Required"],
+        "properties": {
+          "Name": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]+$" },
+          "AllowedFields": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "FieldJustifications": {
+            "type": "object",
+            "additionalProperties": { "type": "string", "minLength": 12 }
+          },
+          "ReportFields": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "LogFields": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "AllowedPropertyNames": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "AliasFields": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+          "ExclusionReason": { "type": ["string", "null"], "minLength": 1 },
+          "Required": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

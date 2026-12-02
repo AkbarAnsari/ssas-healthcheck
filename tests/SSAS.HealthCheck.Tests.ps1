@@ -76,20 +76,53 @@ BeforeAll {
         $statusPath = Join-Path $dmvPath 'collector-status.json'
         $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json -AsHashtable
         $catalogName = 'SyntheticModel'
-        $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($catalogName))
-        $catalogPath = Join-Path $dmvPath ('catalog-' + [Convert]::ToHexString($hash).ToLowerInvariant().Substring(0, 16))
+        $catalogId = 'catalog-0001'
+        $catalogPath = Join-Path $dmvPath $catalogId
         foreach ($name in $Rowsets.Keys) {
             $file = Join-Path $catalogPath "$name.xml"
+            $null = New-Item -ItemType Directory -Path $catalogPath -Force
             Set-Content -LiteralPath $file -Value $Rowsets[$name] -Encoding utf8
-            $status.Rowsets = @($status.Rowsets | Where-Object { $_.Rowset -ne $name -or $_.CatalogName -ne $catalogName })
+            $status.Rowsets = @($status.Rowsets | Where-Object { $_.Rowset -ne $name -or $_.CatalogId -ne $catalogId })
             $status.Rowsets += @{
-                Rowset = $name; CatalogName = $catalogName; Required = $false
-                Status = 'Succeeded'; RowCount = 1; ErrorCode = $null
+                Rowset = $name; CatalogId = $catalogId; Required = $false
+                Status = 'Succeeded'; RowCount = 1; EvidenceId = $null
+                RedactionState = 'Checked'; ExcludedFieldCount = 0; RedactedFieldCount = 0
+                ErrorCode = $null; ErrorMessage = $null
                 Sha256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
                 SourceCommandId = "DMV-$name-v1"
             }
         }
         $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+    }
+
+    function Write-SyntheticHostConfig {
+        param(
+            [Parameter(Mandatory)]
+            [string] $Path,
+            [Parameter(Mandatory)]
+            [string] $RunId,
+            [Parameter(Mandatory)]
+            [string] $ServerId,
+            [string] $InstanceId = 'instance-0001'
+        )
+
+        [ordered]@{
+            SchemaVersion = '1.1.0'
+            RunId = $RunId
+            ServerId = $ServerId
+            InstanceId = $InstanceId
+            CollectedAtUtc = '2026-01-15T12:00:00.0000000Z'
+            OperatingSystem = @()
+            ComputerSystem = @()
+            Processors = @()
+            PageFiles = @()
+            RelevantServices = @()
+            NetworkAdapters = @()
+            TimeZone = @()
+            RedactionState = 'Applied'
+            Status = 'Succeeded'
+            Components = @()
+        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $Path -Encoding utf8
     }
 
     function New-SyntheticEstateInventory {
@@ -155,12 +188,7 @@ BeforeAll {
             }
             else {
                 for ($sampleIndex = 0; $sampleIndex -lt 2; $sampleIndex++) {
-                    $instanceNames = if ($counter.CounterId -eq 'processor-total') {
-                        @('<script>alert(1)</script>', '=cmd')
-                    }
-                    else {
-                        @('synthetic-instance')
-                    }
+                    $instanceNames = @($null)
                     for ($instanceIndex = 0; $instanceIndex -lt $instanceNames.Count; $instanceIndex++) {
                         $value = if ($counter.CounterId -eq 'processor-total') {
                             10 + ($sampleIndex * 20) + ($instanceIndex * 10)
@@ -194,7 +222,7 @@ BeforeAll {
         $capturePath = Join-Path $PackageRoot "runs/$($package.RunId)/$ServerId/perf/deep-dive/deep-dive-perfmon-$captureId.json"
         $null = New-Item -ItemType Directory -Path (Split-Path -Parent $capturePath) -Force
         [ordered]@{
-            SchemaVersion = '1.0.0'
+            SchemaVersion = '1.1.0'
             RunId = [string]$package.RunId
             ServerId = [string]$server.ServerId
             InstanceId = [string]$server.InstanceId
@@ -696,10 +724,10 @@ Describe 'Offline evidence package' {
             [ordered]@{
                 CollectorName = 'Get-SsasHealthWindowsHostEvidence'
                 CollectorVersion = '0.1.0'
-                SchemaVersion = '1.0.0'
+                SchemaVersion = '1.1.0'
                 RunId = 'synthetic-pilot-001'
                 ServerId = $specification.ServerId
-                InstanceId = "$($specification.ServerId)\TABULAR"
+                InstanceId = if ($specification.ServerId -eq 'SYN-ONPREM-01') { 'instance-0001' } else { 'instance-0002' }
                 CollectionMode = 'Direct'
                 Status = 'Succeeded'
                 CollectedAtUtc = $specification.Timestamp.ToString('o')
@@ -727,10 +755,10 @@ Describe 'Offline evidence package' {
         [ordered]@{
             CollectorName = 'Get-SsasHealthWindowsHostEvidence'
             CollectorVersion = '0.1.0'
-            SchemaVersion = '1.0.0'
+            SchemaVersion = '1.1.0'
             RunId = 'synthetic-pilot-001'
             ServerId = 'SYN-AZURE-01'
-            InstanceId = 'SYN-AZURE-01\TABULAR'
+            InstanceId = 'instance-0002'
             CollectionMode = 'Direct'
             Status = 'Succeeded'
             CollectedAtUtc = [DateTimeOffset]::UtcNow.AddMinutes(10).ToString('o')
@@ -839,8 +867,6 @@ Describe 'Offline evidence package' {
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $completeRoot
         $inventoryPath = Join-Path $completeRoot 'inventory.csv'
         $inventory = Import-Csv -LiteralPath $inventoryPath
-        $inventory[0].InstanceId = '<script>alert(1)</script>'
-        $inventory | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
         $runId = 'synthetic-pilot-001'
         foreach ($server in $inventory) {
             $serverRoot = Join-Path $completeRoot "runs/$runId/$($server.ServerId)"
@@ -848,26 +874,25 @@ Describe 'Offline evidence package' {
             $numberOfProcessors = if ($server.ServerId -eq 'SYN-ONPREM-01') { 4 } else { 8 }
             $memoryBytes = if ($server.ServerId -eq 'SYN-ONPREM-01') { 16GB } else { 32GB }
             $hostConfig = [ordered]@{
-                SchemaVersion = '1.0.0'
+                SchemaVersion = '1.1.0'
                 RunId = $runId
                 ServerId = $server.ServerId
                 InstanceId = $server.InstanceId
-                TargetComputerName = "synthetic-$($server.ServerId.ToLowerInvariant())"
                 CollectedAtUtc = [DateTime]::UtcNow.ToString('o')
                 OperatingSystem = @([ordered]@{
-                        Caption = if ($server.ServerId -eq 'SYN-ONPREM-01') { '=1+1' } else { 'Synthetic Windows' }
+                        Caption = if ($server.ServerId -eq 'SYN-ONPREM-01') { '=1+1' } else { '<script>alert(1)</script>' }
                         Version = '10.0'
                         BuildNumber = '20348'
                     })
                 ComputerSystem = @([ordered]@{ NumberOfLogicalProcessors = $numberOfProcessors; TotalPhysicalMemory = $memoryBytes })
-                Processors = @(@{ Name = 'Synthetic CPU' })
+                Processors = @(@{ NumberOfCores = 4; NumberOfLogicalProcessors = 4; MaxClockSpeed = 3000 })
                 PageFiles = @()
                 RelevantServices = @()
                 NetworkAdapters = @()
                 TimeZone = @()
                 Components = @(
                     foreach ($componentName in @('operating-system', 'computer-system', 'processors', 'volumes')) {
-                        @{ Component = $componentName; ClassName = 'Synthetic'; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
+                        @{ Component = $componentName; Required = $true; Status = 'Succeeded'; RecordCount = 1 }
                     }
                 )
                 RedactionState = 'Applied'
@@ -883,9 +908,9 @@ Describe 'Offline evidence package' {
                 $identityPayload | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $identityPath -Encoding utf8
             }
             $rowsets = [ordered]@{
-                TMSCHEMA_MODEL = "<root><row><Name>Model-$($server.ServerId)</Name><DefaultMode>Import</DefaultMode></row></root>"
-                TMSCHEMA_TABLES = '<root><row><ID>1</ID><Name>Orders</Name></row></root>'
-                TMSCHEMA_MEASURES = '<root><row><ID>2</ID><TableID>1</TableID><Name>Total</Name></row></root>'
+                TMSCHEMA_MODEL = '<root><row><DefaultMode>Import</DefaultMode></row></root>'
+                TMSCHEMA_TABLES = '<root><row><ID>1</ID></row></root>'
+                TMSCHEMA_MEASURES = '<root><row><ID>2</ID><TableID>1</TableID></row></root>'
                 TMSCHEMA_PARTITIONS = '<root><row><ID>3</ID><TableID>1</TableID><Mode>Import</Mode><State>Ready</State></row></root>'
                 TMSCHEMA_RELATIONSHIPS = '<root><row><ID>4</ID><IsActive>true</IsActive></row></root>'
             }
@@ -926,7 +951,6 @@ Describe 'Offline evidence package' {
         $onPremProfile.ModelMetrics.TableCount | Should -Be 1
         ($comparison.MetricSummaries | Where-Object Metric -eq 'MemoryBytes').Median | Should -Be 24GB
         $html = Get-Content -LiteralPath (Join-Path $completeRoot 'reports/estate-comparison.html') -Raw
-        $html | Should -Match '&lt;script&gt;alert\(1\)&lt;/script&gt;'
         $html | Should -Not -Match '<script>alert\(1\)</script>'
         $html | Should -Not -Match 'synthetic-onprem-01'
         $csvProfiles = Import-Csv -LiteralPath (Join-Path $completeRoot 'reports/estate-comparison.csv')
@@ -962,16 +986,16 @@ Describe 'Offline evidence package' {
         Compare-Object -ReferenceObject $expectedFindingIds -DifferenceObject @($capture.RelatedFindingIds) |
             Should -BeNullOrEmpty
         $processor = $capture.CounterSummaries | Where-Object CounterId -eq 'processor-total'
-        $processor.ObservationCount | Should -Be 4
-        $processor.DistinctInstanceCount | Should -Be 2
+        $processor.ObservationCount | Should -Be 2
+        $processor.DistinctInstanceCount | Should -Be 1
         $processor.Minimum | Should -Be 10
-        $processor.Median | Should -Be 25
-        $processor.Mean | Should -Be 25
-        $processor.Maximum | Should -Be 40
+        $processor.Median | Should -Be 20
+        $processor.Mean | Should -Be 20
+        $processor.Maximum | Should -Be 30
         $processor.MissingSampleRounds | Should -Be 0
         $csvRows = Import-Csv -LiteralPath (Join-Path $analysisRoot 'reports/deep-dive-perfmon-counters.csv')
         $processorCsv = $csvRows | Where-Object CounterId -eq 'processor-total'
-        $processorCsv.Mean | Should -Be '25'
+        $processorCsv.Mean | Should -Be '20'
         $html = Get-Content -LiteralPath (Join-Path $analysisRoot 'reports/deep-dive-perfmon-analysis.html') -Raw
         $allReports = $reportPath, (Join-Path $analysisRoot 'reports/deep-dive-perfmon-counters.csv'), (Join-Path $analysisRoot 'reports/deep-dive-perfmon-analysis.html') |
             ForEach-Object { Get-Content -LiteralPath $_ -Raw }
@@ -1072,7 +1096,7 @@ Describe 'Offline evidence package' {
         $inventory = @(Import-Csv -LiteralPath $inventoryPath)
         $otherServer = $inventory[0].PSObject.Copy()
         $otherServer.ServerId = 'SYN-OTHER-01'
-        $otherServer.InstanceId = 'SYN-OTHER-01\TABULAR'
+        $otherServer.InstanceId = 'instance-0003'
         @($inventory) + @($otherServer) | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
         $otherDir = Join-Path $root "runs/$($perf.RunId)/SYN-OTHER-01/xevents"
         $null = New-Item -ItemType Directory -Path $otherDir -Force
@@ -1151,20 +1175,32 @@ Describe 'Offline evidence package' {
         Test-Path (Join-Path $tamperedRoot 'reports/estate-comparison.json') | Should -BeFalse
     }
 
+    It 'compares canonical values when objects have no properties' {
+        InModuleScope SSAS.HealthCheck {
+            Test-SsasHealthCanonicalValueEqual -Expected ([ordered]@{}) -Actual ([ordered]@{}) |
+                Should -BeTrue
+            Test-SsasHealthCanonicalValueEqual -Expected ([ordered]@{}) -Actual ([ordered]@{ Field = 'value' }) |
+                Should -BeFalse
+        }
+    }
+
     It 'seals a staged customer export as OfflineExport and verifies its manifest' {
         $packageRoot = Join-Path $TestDrive 'OfflineExport'
         $evidencePath = Join-Path $packageRoot 'runs/export-001/SYN-EXPORT-01/host'
         $null = New-Item -ItemType Directory -Path $evidencePath -Force
-        '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $evidencePath 'host.json')
+        Write-SyntheticHostConfig -Path (Join-Path $evidencePath 'host-config.json') -RunId 'export-001' -ServerId 'SYN-EXPORT-01'
         $inventoryPath = Join-Path $TestDrive 'offline-inventory.csv'
         "ServerId,InstanceId,Platform`nSYN-EXPORT-01,SYN-EXPORT-01\TABULAR,OnPremises" |
             Set-Content -LiteralPath $inventoryPath -Encoding utf8
+        $inventoryHash = (Get-FileHash -LiteralPath $inventoryPath -Algorithm SHA256).Hash
 
         $result = New-SsasHealthOfflineEvidencePackage -PackageRoot $packageRoot -RunId export-001 -InventoryPath $inventoryPath
 
         $result.Status | Should -Be 'Succeeded'
         $result.InventoryCount | Should -Be 1
         $result.VerifiedArtifactCount | Should -Be 2
+        (Get-FileHash -LiteralPath $inventoryPath -Algorithm SHA256).Hash | Should -Be $inventoryHash
+        (Import-Csv -LiteralPath (Join-Path $packageRoot 'inventory.csv')).InstanceId | Should -Be 'instance-0001'
         (Get-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Raw | ConvertFrom-Json).CollectionMode |
             Should -Be 'OfflineExport'
         Test-Json -LiteralPath (Join-Path $packageRoot 'package.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/package.schema.json') |
@@ -1173,13 +1209,29 @@ Describe 'Offline evidence package' {
             Should -BeTrue
     }
 
+    It 'preserves an already-sanitized package-root inventory when sealing' {
+        $packageRoot = Join-Path $TestDrive 'OfflineExportExistingInventory'
+        $evidencePath = Join-Path $packageRoot 'runs/export-existing/SYN-EXPORT-04/host'
+        $null = New-Item -ItemType Directory -Path $evidencePath -Force
+        Write-SyntheticHostConfig -Path (Join-Path $evidencePath 'host-config.json') -RunId 'export-existing' -ServerId 'SYN-EXPORT-04'
+        $inventoryPath = Join-Path $packageRoot 'inventory.csv'
+        "ServerId,InstanceId,Platform`nSYN-EXPORT-04,instance-0001,OnPremises" |
+            Set-Content -LiteralPath $inventoryPath -Encoding utf8
+        $inventoryHash = (Get-FileHash -LiteralPath $inventoryPath -Algorithm SHA256).Hash
+
+        $result = New-SsasHealthOfflineEvidencePackage -PackageRoot $packageRoot -RunId export-existing
+
+        $result.Status | Should -Be 'Succeeded'
+        (Get-FileHash -LiteralPath $inventoryPath -Algorithm SHA256).Hash | Should -Be $inventoryHash
+    }
+
     It 'does not create or copy package files under WhatIf' {
         $packageRoot = Join-Path $TestDrive 'OfflineExportWhatIf'
         $evidencePath = Join-Path $packageRoot 'runs/export-002/SYN-EXPORT-02/host'
         $null = New-Item -ItemType Directory -Path $evidencePath -Force
-        '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $evidencePath 'host.json')
+        Write-SyntheticHostConfig -Path (Join-Path $evidencePath 'host-config.json') -RunId 'export-002' -ServerId 'SYN-EXPORT-02'
         $inventoryPath = Join-Path $TestDrive 'offline-inventory-whatif.csv'
-        "ServerId,InstanceId,Platform`nSYN-EXPORT-02,SYN-EXPORT-02\TABULAR,OnPremises" |
+        "ServerId,InstanceId,Platform`nSYN-EXPORT-02,instance-0001,OnPremises" |
             Set-Content -LiteralPath $inventoryPath -Encoding utf8
 
         $result = New-SsasHealthOfflineEvidencePackage -PackageRoot $packageRoot -RunId export-002 -InventoryPath $inventoryPath -WhatIf
@@ -1194,7 +1246,7 @@ Describe 'Offline evidence package' {
         $packageRoot = Join-Path $TestDrive 'OfflineExportInvalid'
         $evidencePath = Join-Path $packageRoot 'runs/export-003/SYN-EXPORT-03/host'
         $null = New-Item -ItemType Directory -Path $evidencePath -Force
-        '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $evidencePath 'host.json')
+        Write-SyntheticHostConfig -Path (Join-Path $evidencePath 'host-config.json') -RunId 'export-003' -ServerId 'SYN-EXPORT-03'
         $inventoryPath = Join-Path $TestDrive 'offline-inventory-invalid.csv'
         "ServerId,InstanceId,Platform`n../outside,SYN-EXPORT-03\TABULAR,OnPremises" |
             Set-Content -LiteralPath $inventoryPath -Encoding utf8
@@ -1209,18 +1261,18 @@ Describe 'Offline evidence package' {
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot
         $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
         $rowsets = [ordered]@{
-            TMSCHEMA_MODEL = '<root><row><ID>1</ID><Name>Synthetic Model</Name><DefaultMode>1</DefaultMode><Description>not projected</Description></row></root>'
-            TMSCHEMA_TABLES = '<root><row><ID>2</ID><Name>Sales</Name><IsHidden>false</IsHidden></row></root>'
-            TMSCHEMA_MEASURES = '<root><row><ID>3</ID><TableID>2</TableID><Name>Total Sales</Name><Expression>not projected</Expression></row></root>'
-            TMSCHEMA_PARTITIONS = '<root><row><ID>4</ID><TableID>2</TableID><Mode>0</Mode><State>Ready</State><Query>not projected</Query></row></root>'
-            TMSCHEMA_RELATIONSHIPS = '<root><row><ID>5</ID><IsActive>false</IsActive><FromTableID>2</FromTableID><ToTableID>6</ToTableID></row></root>'
+            TMSCHEMA_MODEL = '<root><row><DefaultMode>1</DefaultMode></row></root>'
+            TMSCHEMA_TABLES = '<root><row><ID>2</ID></row></root>'
+            TMSCHEMA_MEASURES = '<root><row><ID>3</ID><TableID>2</TableID></row></root>'
+            TMSCHEMA_PARTITIONS = '<root><row><ID>4</ID><TableID>2</TableID><Mode>0</Mode><State>Ready</State></row></root>'
+            TMSCHEMA_RELATIONSHIPS = '<root><row><ID>5</ID><IsActive>false</IsActive></row></root>'
         }
         Set-SyntheticModelRowset -ServerRoot $serverRoot -Rowsets $rowsets
         $null = New-SsasHealthEvidenceManifest -PackageRoot $modelRoot -RunId 'synthetic-pilot-001'
         $manifest = Get-Content -LiteralPath (Join-Path $modelRoot 'manifest.json') -Raw | ConvertFrom-Json
         $modelArtifact = $manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/ssas/dmv/catalog-*/TMSCHEMA_MODEL.xml'
         $modelArtifact.SourceCommandId | Should -Be 'DMV-TMSCHEMA_MODEL-v1'
-        $modelArtifact.InstanceId | Should -Be 'SYN-ONPREM-01\TABULAR'
+        $modelArtifact.InstanceId | Should -Be 'instance-0001'
 
         $result = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $modelRoot
         $inventoryPath = Join-Path $modelRoot 'normalized/1.0.0/model-inventory.json'
@@ -1232,10 +1284,10 @@ Describe 'Offline evidence package' {
         $relationship = $inventory.Relationships | Select-Object -First 1
 
         $result.ModelInventoryPath | Should -Be $inventoryPath
-        $model.ModelName | Should -Be 'Synthetic Model'
+        $model.ModelName | Should -BeNullOrEmpty
         $model.ModelMode | Should -Be '1'
         $model.EvidenceIds.Count | Should -Be 5
-        $table.TableName | Should -Be 'Sales'
+        $table.TableName | Should -BeNullOrEmpty
         $measure.TableId | Should -Be $table.TableId
         $partition.TableId | Should -Be $table.TableId
         $partition.State | Should -Be 'Ready'
@@ -1295,7 +1347,7 @@ Describe 'Offline evidence package' {
             Should -Throw '*contradicts its rowset outcomes*'
     }
 
-    It 'rejects invalid status vocabulary and canonical status tampering' {
+    It 'rejects invalid status vocabulary and tampered canonical records' {
         $root = Join-Path $TestDrive 'StatusTampering'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
         $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -1314,6 +1366,24 @@ Describe 'Offline evidence package' {
         $document | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $canonical.OutputPath -Encoding utf8
         { Invoke-SsasHealthRuleEvaluation -CanonicalPath $canonical.OutputPath -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') } |
             Should -Throw
+
+        $canonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $root
+        $document = Get-Content -LiteralPath $canonical.OutputPath -Raw | ConvertFrom-Json -AsHashtable
+        $hostRecord = $document.Evidence | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json'
+        $hostRecord.Payload.OperatingSystem[0].Version = '99.0'
+        $document | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $canonical.OutputPath -Encoding utf8
+        { Invoke-SsasHealthRuleEvaluation -CanonicalPath $canonical.OutputPath -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') } |
+            Should -Throw '*payload does not match its verified source file*'
+
+        foreach ($identityField in @('ServerId', 'InstanceId')) {
+            $canonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $root
+            $document = Get-Content -LiteralPath $canonical.OutputPath -Raw | ConvertFrom-Json -AsHashtable
+            $hostRecord = $document.Evidence | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json'
+            $hostRecord[$identityField] = if ($identityField -eq 'ServerId') { 'SYN-AZURE-01' } else { 'instance-0002' }
+            $document | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $canonical.OutputPath -Encoding utf8
+            { Invoke-SsasHealthRuleEvaluation -CanonicalPath $canonical.OutputPath -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') } |
+                Should -Throw
+        }
     }
 
     It 'does not treat empty or unverified required DMV output as complete' {
@@ -1337,12 +1407,11 @@ Describe 'Offline evidence package' {
         ((Test-SsasHealthEvidenceCompleteness -PackageRoot $root).Servers |
             Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds | Should -Contain 'ssas/dmv'
         Remove-Item -LiteralPath $statusPath
-        $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001'
-        ($manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/ssas/dmv/DISCOVER_PROPERTIES.xml').Status |
-            Should -Be 'Partial'
+        { New-SsasHealthEvidenceManifest -PackageRoot $root -RunId 'synthetic-pilot-001' } |
+            Should -Throw '*Privacy provenance is missing*'
     }
 
-    It 'computes equivalent direct and offline completeness for the same synthetic evidence' {
+    It 'computes equivalent direct and offline completeness and canonical semantics' {
         $offlineRoot = Join-Path $TestDrive 'EquivalentOffline'
         $directRoot = Join-Path $TestDrive 'EquivalentDirect'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $offlineRoot
@@ -1375,28 +1444,100 @@ Describe 'Offline evidence package' {
             $direct.Status | Should -Be $expected
             ($offline.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds |
                 Should -Be ($direct.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01').MissingKinds
+
+            $offlineCanonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $offlineRoot
+            $directCanonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $directRoot
+            $offlineRules = Invoke-SsasHealthRuleEvaluation `
+                -CanonicalPath $offlineCanonical.OutputPath `
+                -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+            $directRules = Invoke-SsasHealthRuleEvaluation `
+                -CanonicalPath $directCanonical.OutputPath `
+                -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+            $offlineTriage = Get-SsasHealthTriageStatus `
+                -CompletenessPath (Join-Path $offlineRoot 'normalized/1.0.0/completeness.json') `
+                -RuleResultsPath $offlineRules.OutputPath
+            $directTriage = Get-SsasHealthTriageStatus `
+                -CompletenessPath (Join-Path $directRoot 'normalized/1.0.0/completeness.json') `
+                -RuleResultsPath $directRules.OutputPath
+            $offlineRuleSemantics = (Get-Content -LiteralPath $offlineRules.OutputPath -Raw | ConvertFrom-Json).Results |
+                Sort-Object ServerId, RuleId |
+                Select-Object ServerId, InstanceId, RuleId, Passed, Operator, Expected, Observed, ReasonCode
+            $directRuleSemantics = (Get-Content -LiteralPath $directRules.OutputPath -Raw | ConvertFrom-Json).Results |
+                Sort-Object ServerId, RuleId |
+                Select-Object ServerId, InstanceId, RuleId, Passed, Operator, Expected, Observed, ReasonCode
+            ($offlineRuleSemantics | ConvertTo-Json -Depth 20 -Compress) |
+                Should -Be ($directRuleSemantics | ConvertTo-Json -Depth 20 -Compress)
+            $offlineTriageSemantics = (Get-Content -LiteralPath $offlineTriage.OutputPath -Raw | ConvertFrom-Json).Decisions |
+                Sort-Object ServerId |
+                Select-Object ServerId, InstanceId, Status, Score, Confidence, HardTriggers, RuleIds, ReasonCodes
+            $directTriageSemantics = (Get-Content -LiteralPath $directTriage.OutputPath -Raw | ConvertFrom-Json).Decisions |
+                Sort-Object ServerId |
+                Select-Object ServerId, InstanceId, Status, Score, Confidence, HardTriggers, RuleIds, ReasonCodes
+            ($offlineTriageSemantics | ConvertTo-Json -Depth 20 -Compress) |
+                Should -Be ($directTriageSemantics | ConvertTo-Json -Depth 20 -Compress)
         }
+
+        $offlineCanonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $offlineRoot
+        $directCanonical = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $directRoot
+        $getSemantics = {
+            param($CanonicalPath)
+            $document = Get-Content -LiteralPath $CanonicalPath -Raw | ConvertFrom-Json -AsHashtable
+            @($document.Evidence | Sort-Object RelativePath | ForEach-Object {
+                    $payload = $_.Payload
+                    if ($payload -is [System.Collections.IDictionary] -and $payload.Contains('CollectionMode')) {
+                        $payload = [ordered]@{}
+                        foreach ($key in $_.Payload.Keys) {
+                            if ([string]$key -cne 'CollectionMode') {
+                                $payload[$key] = $_.Payload[$key]
+                            }
+                        }
+                    }
+                    [ordered]@{
+                        ServerId = $_.ServerId
+                        RelativePath = $_.RelativePath
+                        Kind = $_.Kind
+                        Status = $_.Status
+                        Payload = $payload
+                    }
+                })
+        }
+        $offlineSemantics = & $getSemantics $offlineCanonical.OutputPath
+        $directSemantics = & $getSemantics $directCanonical.OutputPath
+        (ConvertTo-Json -InputObject $offlineSemantics -Depth 100 -Compress) |
+            Should -Be (ConvertTo-Json -InputObject $directSemantics -Depth 100 -Compress)
+        $offlineModelInventory = Get-Content -LiteralPath (Join-Path $offlineRoot 'normalized/1.0.0/model-inventory.json') -Raw
+        $directModelInventory = Get-Content -LiteralPath (Join-Path $directRoot 'normalized/1.0.0/model-inventory.json') -Raw
+        (ConvertFrom-Json -InputObject $offlineModelInventory | ConvertTo-Json -Depth 100 -Compress) |
+            Should -Be (ConvertFrom-Json -InputObject $directModelInventory | ConvertTo-Json -Depth 100 -Compress)
+    }
+
+    It 'rejects a tampered derived model inventory before estate reporting' {
+        $root = Join-Path $TestDrive 'TamperedModelInventory'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        $null = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+        $modelInventoryPath = Join-Path $root 'normalized/1.0.0/model-inventory.json'
+        $modelInventory = Get-Content -LiteralPath $modelInventoryPath -Raw | ConvertFrom-Json -AsHashtable
+        $modelInventory.Models[0].ModelMode = 'tampered'
+        $modelInventory | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $modelInventoryPath -Encoding utf8
+
+        $module = Get-Module SSAS.HealthCheck
+        $reportCommand = {
+            param($PackageRoot)
+            New-SsasHealthEstateComparisonReport -PackageRoot $PackageRoot
+        }
+        { & $module $reportCommand $root } |
+            Should -Throw '*model inventory does not match the verified canonical evidence*'
     }
 
     It 'does not apply an evidence-free failed rule to another server' {
         $root = Join-Path $TestDrive 'TriageIsolation'
-        $null = New-Item -ItemType Directory -Path $root
-        $completenessPath = Join-Path $root 'completeness.json'
-        $rulesPath = Join-Path $root 'rules.json'
-        @{
-            RunId = 'synthetic'
-            Servers = @(
-                @{ ServerId = 'A'; InstanceId = 'A'; Status = 'Complete'; EvidenceIds = @() },
-                @{ ServerId = 'B'; InstanceId = 'B'; Status = 'Complete'; EvidenceIds = @() }
-            )
-        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $completenessPath
-        @{
-            Results = @(@{ ServerId = 'A'; Passed = $false; Severity = 'High'; RuleId = 'SYNTHETIC'; ReasonCode = 'Missing'; EvidenceIds = @() })
-        } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $rulesPath
-        $result = Get-SsasHealthTriageStatus -CompletenessPath $completenessPath -RuleResultsPath $rulesPath
-        $decisions = (Get-Content -LiteralPath $result.OutputPath -Raw | ConvertFrom-Json).Decisions
-        ($decisions | Where-Object ServerId -eq 'A').Status | Should -Be 'DeepDive'
-        ($decisions | Where-Object ServerId -eq 'B').Status | Should -Be 'Healthy'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root -OmitOnPremModel
+        Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') |
+            Out-Null
+        $decisions = (Get-Content -LiteralPath (Join-Path $root 'normalized/1.0.0/triage.json') -Raw |
+            ConvertFrom-Json).Decisions
+        ($decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+        ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Healthy'
     }
 
     It 'requires Azure evidence for Azure VM inventory entries' {
@@ -1414,7 +1555,7 @@ Describe 'Offline evidence package' {
         $runId = 'no-evidence-001'
         [pscustomobject]@{
             ServerId = 'SYN-EMPTY-01'
-            InstanceId = 'SYN-EMPTY-01\TABULAR'
+            InstanceId = 'instance-0001'
             Platform = 'OnPremises'
         } | Export-Csv -LiteralPath (Join-Path $emptyRoot 'inventory.csv') -Encoding utf8
         [ordered]@{
@@ -1429,9 +1570,14 @@ Describe 'Offline evidence package' {
         $result = Invoke-SsasHealthBaseline -PackageRoot $emptyRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
         $triage = Get-Content -LiteralPath (Join-Path $emptyRoot 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json
         $findings = Get-Content -LiteralPath (Join-Path $emptyRoot 'normalized/1.0.0/findings.json') -Raw | ConvertFrom-Json
+        $ruleResults = Get-Content -LiteralPath (Join-Path $emptyRoot 'normalized/1.0.0/rule-results.json') -Raw |
+            ConvertFrom-Json
         $triage.Decisions[0].Status | Should -Be 'Incomplete'
         $result.Findings.FindingCount | Should -Be 4
         @($findings.Findings | Where-Object { $_.EvidenceIds.Count -ne 0 }).Count | Should -Be 0
+        @($ruleResults.Results | Where-Object {
+                $_.EvidenceAssociation -eq 'ServerBoundMissingEvidence' -and $_.ServerId -eq 'SYN-EMPTY-01'
+            }).Count | Should -Be 4
     }
 
     It 'rejects executable rule properties' {
@@ -1541,25 +1687,24 @@ Describe 'Read-only SSAS DMV collector' {
                 param($Server, $ServerId, $InstanceId, $RunId, $OutputRoot, $Credential, $Confirm, $ErrorAction)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/ssas/dmv"
                 $null = New-Item -ItemType Directory -Path $path -Force
-                '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $path 'DISCOVER_PROPERTIES.json')
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/host"
                 $null = New-Item -ItemType Directory -Path $path -Force
-                '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $path 'host.json')
+                Write-SyntheticHostConfig -Path (Join-Path $path 'host-config.json') -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsPerfCounterEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/perf"
                 $null = New-Item -ItemType Directory -Path $path -Force
                 [ordered]@{
-                    SchemaVersion = '1.0.0'
+                    SchemaVersion = '1.1.0'
                     RunId = $RunId
                     ServerId = $ServerId
-                    InstanceId = "$ServerId\TABULAR"
+                    InstanceId = $InstanceId
                     CollectionMode = 'Direct'
                     CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
                     Status = 'Succeeded'
@@ -1569,7 +1714,7 @@ Describe 'Read-only SSAS DMV collector' {
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthSqlAgentEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId, $SqlServerInstance)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/jobs"
                 $null = New-Item -ItemType Directory -Path $path -Force
                 $queries = foreach ($queryId in @('jobs', 'schedules', 'latest-history')) {
@@ -1582,12 +1727,11 @@ Describe 'Read-only SSAS DMV collector' {
                     }
                 }
                 [ordered]@{
-                    SchemaVersion = '1.0.0'
+                    SchemaVersion = '1.1.0'
                     RunId = $RunId
                     ServerId = $ServerId
-                    InstanceId = "$ServerId\TABULAR"
+                    InstanceId = $InstanceId
                     CollectionMode = 'Direct'
-                    SqlServerInstance = $SqlServerInstance
                     CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
                     Status = 'Succeeded'
                     Queries = @($queries)
@@ -1650,21 +1794,21 @@ Describe 'Read-only SSAS DMV collector' {
                 throw [System.InvalidOperationException]::new('Synthetic collector failure.')
             }
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/host"
                 $null = New-Item -ItemType Directory -Path $path -Force
-                '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $path 'host.json')
+                Write-SyntheticHostConfig -Path (Join-Path $path 'host-config.json') -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsPerfCounterEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/perf"
                 $null = New-Item -ItemType Directory -Path $path -Force
                 [ordered]@{
-                    SchemaVersion = '1.0.0'
+                    SchemaVersion = '1.1.0'
                     RunId = $RunId
                     ServerId = $ServerId
-                    InstanceId = "$ServerId\TABULAR"
+                    InstanceId = $InstanceId
                     CollectionMode = 'Direct'
                     CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
                     Status = 'Succeeded'
@@ -1736,14 +1880,13 @@ Describe 'Read-only SSAS DMV collector' {
                     }
                     $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/ssas/dmv"
                     $null = New-Item -ItemType Directory -Path $path -Force
-                    '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $path 'synthetic-dmv.json')
                     [pscustomobject]@{ Status = 'Succeeded' }
                 }
                 Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
                     param($ComputerName, $ServerId, $InstanceId, $RunId, $OutputRoot)
                     $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/host"
                     $null = New-Item -ItemType Directory -Path $path -Force
-                    '{"Synthetic":true}' | Set-Content -LiteralPath (Join-Path $path 'host.json')
+                    Write-SyntheticHostConfig -Path (Join-Path $path 'host-config.json') -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
                     [pscustomobject]@{ Status = 'Succeeded' }
                 }
                 Mock -CommandName Get-SsasHealthWindowsPerfCounterEvidence -ModuleName SSAS.HealthCheck {
@@ -1751,7 +1894,7 @@ Describe 'Read-only SSAS DMV collector' {
                     $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/perf"
                     $null = New-Item -ItemType Directory -Path $path -Force
                     [ordered]@{
-                        SchemaVersion = '1.0.0'
+                        SchemaVersion = '1.1.0'
                         RunId = $RunId
                         ServerId = $ServerId
                         InstanceId = $InstanceId
@@ -1808,7 +1951,7 @@ Describe 'Read-only SSAS DMV collector' {
                 $resumed.SkippedServerCount | Should -Be 2
                 Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 2
 
-                $artifact = $manifest.Artifacts | Where-Object { $_.ServerId -eq 'SYN-ESTATE-01' -and $_.RelativePath -like '*/synthetic-dmv.json' } |
+                $artifact = $manifest.Artifacts | Where-Object { $_.ServerId -eq 'SYN-ESTATE-01' -and $_.RelativePath -like '*/host-config.json' } |
                     Select-Object -First 1
                 'changed synthetic data' | Set-Content -LiteralPath (Join-Path $estateRoot $artifact.RelativePath)
                 {
@@ -1891,11 +2034,11 @@ Describe 'Read-only SSAS DMV collector' {
                 @($comparison.Profiles | Where-Object { $_.CompletenessStatus -ne 'Incomplete' -or $_.TriageStatus -eq 'Healthy' }).Count |
                     Should -Be 0
 
-                $laterArtifact = Join-Path $estateRoot 'runs/estate-scale-001/SYN-SCALE-17/ssas/dmv/synthetic-dmv.json'
+                $laterArtifact = Join-Path $estateRoot 'runs/estate-scale-001/SYN-SCALE-17/host/host-config.json'
                 $originalBytes = [System.IO.File]::ReadAllBytes($laterArtifact)
                 $manifestPath = Join-Path $estateRoot 'manifest.json'
                 $manifestHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
-                $failedArtifact = Join-Path $estateRoot 'runs/estate-scale-001/SYN-SCALE-03/host/host.json'
+                $failedArtifact = Join-Path $estateRoot 'runs/estate-scale-001/SYN-SCALE-03/host/host-config.json'
                 $failedHash = (Get-FileHash -LiteralPath $failedArtifact -Algorithm SHA256).Hash
                 try {
                     [System.IO.File]::WriteAllText($laterArtifact, '{"Synthetic":"tampered"}')
@@ -2446,9 +2589,10 @@ Describe 'Read-only SSAS DMV collector' {
 
                 $result.Status | Should -Be 'Succeeded'
                 $result.Queries.Count | Should -Be 3
-                $evidenceText = Get-Content -LiteralPath $result.OutputPath -Raw
+                $evidencePath = Join-Path $outputRoot 'runs/synthetic-sql-001/SYN-SQL-01/jobs/sql-agent.json'
+                $evidenceText = Get-Content -LiteralPath $evidencePath -Raw
                 $evidenceText | Should -Not -Match 'SYNTHETIC-EXCLUDED|synthetic-secret|synthetic-user'
-                Test-Json -LiteralPath $result.OutputPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
+                Test-Json -LiteralPath $evidencePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
                     Should -BeTrue
                 Should -Invoke -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck -Times 3
             }
@@ -2487,8 +2631,9 @@ Describe 'Read-only SSAS DMV collector' {
                 $result.Status | Should -Be 'Partial'
                 ($result.Queries | Where-Object QueryId -eq 'schedules').Status | Should -Be 'Failed'
                 $collectorErrors.Count | Should -BeGreaterThan 0
-                (Get-Content -LiteralPath $result.OutputPath -Raw) | Should -Not -Match 'SYNTHETIC-DO-NOT-SERIALIZE'
-                Test-Json -LiteralPath $result.OutputPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
+                $evidencePath = Join-Path (Join-Path $TestDrive 'PartialSqlAgentEvidence') 'runs/synthetic-sql-002/SYN-SQL-02/jobs/sql-agent.json'
+                (Get-Content -LiteralPath $evidencePath -Raw) | Should -Not -Match 'SYNTHETIC-DO-NOT-SERIALIZE'
+                Test-Json -LiteralPath $evidencePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
                     Should -BeTrue
             }
 
@@ -2594,7 +2739,7 @@ Describe 'Read-only SSAS DMV collector' {
             $null = New-Item -ItemType Directory -Path $deepDiveRoot -Force
             [pscustomobject]@{
                 ServerId = 'SYN-DD-01'
-                InstanceId = 'SYN-DD-01\TABULAR'
+                InstanceId = 'instance-0001'
                 Platform = 'OnPremises'
             } | Export-Csv -LiteralPath (Join-Path $deepDiveRoot 'inventory.csv') -Encoding utf8
             [ordered]@{
@@ -2870,14 +3015,16 @@ Describe 'Read-only SSAS DMV collector' {
                     -Confirm:$false
 
                 $result.Status | Should -Be 'Succeeded'
-                Test-Path $result.HostConfigPath | Should -BeTrue
-                Test-Path $result.StorageConfigPath | Should -BeTrue
-                $hostText = Get-Content -LiteralPath $result.HostConfigPath -Raw
+                $hostConfigPath = Join-Path $windowsPackageRoot 'runs/synthetic-host-001/SYN-WIN-01/host/host-config.json'
+                $storageConfigPath = Join-Path $windowsPackageRoot 'runs/synthetic-host-001/SYN-WIN-01/host/storage-config.json'
+                Test-Path $hostConfigPath | Should -BeTrue
+                Test-Path $storageConfigPath | Should -BeTrue
+                $hostText = Get-Content -LiteralPath $hostConfigPath -Raw
                 $hostText | Should -Not -Match 'StartName|do-not-store|sensitive\.example|MACAddress|00:11:22:33:44:55'
-                $null = Test-Json -LiteralPath $result.HostConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-host-config.schema.json')
-                $null = Test-Json -LiteralPath $result.StorageConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-storage-config.schema.json')
+                $null = Test-Json -LiteralPath $hostConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-host-config.schema.json')
+                $null = Test-Json -LiteralPath $storageConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-storage-config.schema.json')
                 Should -Invoke Get-CimInstance -ModuleName SSAS.HealthCheck -Times 8
-                "ServerId,InstanceId,Platform`nSYN-WIN-01,SYN-WIN-01\TABULAR,OnPremises" |
+                "ServerId,InstanceId,Platform`nSYN-WIN-01,instance-0001,OnPremises" |
                     Set-Content -LiteralPath (Join-Path $windowsPackageRoot 'inventory.csv')
                 [ordered]@{
                     PackageSchemaVersion = '1.0.0'
@@ -2922,7 +3069,8 @@ Describe 'Read-only SSAS DMV collector' {
                 $result.Status | Should -Be 'Partial'
                 ($result.Components | Where-Object Component -eq 'processors').Status | Should -Be 'Failed'
                 $collectorErrors.Count | Should -BeGreaterThan 0
-                (Get-Content -LiteralPath $result.HostConfigPath -Raw) | Should -Not -Match 'Synthetic CIM failure'
+                $hostConfigPath = Join-Path (Join-Path $TestDrive 'PartialWindowsEvidence') 'runs/synthetic-host-002/SYN-WIN-02/host/host-config.json'
+                (Get-Content -LiteralPath $hostConfigPath -Raw) | Should -Not -Match 'Synthetic CIM failure'
             }
 
             It 'does not query CIM or write files under WhatIf' {
@@ -2967,10 +3115,10 @@ Describe 'Read-only SSAS DMV collector' {
             if ($Query -like '*DISCOVER_SCHEMA_ROWSETS*') {
                 return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>DISCOVER_PROPERTIES</SchemaName></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DBSCHEMA_CATALOGS') {
+            if ($Query -eq 'SELECT CATALOG_NAME FROM $SYSTEM.DBSCHEMA_CATALOGS') {
                 return '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DISCOVER_PROPERTIES') {
+            if ($Query -eq "SELECT PropertyName, Value FROM `$SYSTEM.DISCOVER_PROPERTIES WHERE PropertyName IN ('ProductVersion', 'ProductLevel', 'Edition', 'ServerMode', 'ServerType')") {
                 return '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.synthetic</Value></row></root>'
             }
             throw "Unexpected query in test: $Query"
@@ -2987,14 +3135,14 @@ Describe 'Read-only SSAS DMV collector' {
         $result.Status | Should -Be 'Succeeded'
         ($result.Rowsets | Where-Object Rowset -eq 'DBSCHEMA_CATALOGS').RowCount | Should -Be 1
         ($result.Rowsets | Where-Object Rowset -eq 'TMSCHEMA_TABLES').Status | Should -Be 'NotApplicable'
-        Test-Path (Join-Path $result.OutputPath 'DBSCHEMA_CATALOGS.xml') | Should -BeTrue
-        Test-Path (Join-Path $result.OutputPath 'DISCOVER_SCHEMA_ROWSETS.xml') | Should -BeTrue
-        Test-Path (Join-Path $result.OutputPath 'DBSCHEMA_CATALOGS.json') | Should -BeTrue
-        Test-Path (Join-Path $result.OutputPath 'DBSCHEMA_CATALOGS.csv') | Should -BeTrue
+        $dmvEvidencePath = Join-Path $TestDrive 'DmvPackage/runs/synthetic-dmv-001/SYN-SSAS-01/ssas/dmv'
+        Test-Path (Join-Path $dmvEvidencePath 'DBSCHEMA_CATALOGS.xml') | Should -BeTrue
+        Test-Path (Join-Path $dmvEvidencePath 'DBSCHEMA_CATALOGS.json') | Should -BeTrue
+        Test-Path (Join-Path $dmvEvidencePath 'DBSCHEMA_CATALOGS.csv') | Should -BeTrue
         Should -Invoke Invoke-ASCmd -ModuleName SSAS.HealthCheck -Times 3
 
         $packageRoot = Join-Path $TestDrive 'DmvPackage'
-        "ServerId,InstanceId,Platform`nSYN-SSAS-01,SYN-SSAS-01\TABULAR,OnPremises" |
+        "ServerId,InstanceId,Platform`nSYN-SSAS-01,instance-0001,OnPremises" |
             Set-Content -LiteralPath (Join-Path $packageRoot 'inventory.csv') -Encoding utf8
         [ordered]@{
             PackageSchemaVersion = '1.0.0'
@@ -3019,7 +3167,7 @@ Describe 'Read-only SSAS DMV collector' {
             if ($Query -like '*DISCOVER_SCHEMA_ROWSETS*') {
                 return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>DISCOVER_PROPERTIES</SchemaName></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DBSCHEMA_CATALOGS') {
+            if ($Query -eq 'SELECT CATALOG_NAME FROM $SYSTEM.DBSCHEMA_CATALOGS') {
                 return '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>'
             }
             throw [System.InvalidOperationException]::new('Synthetic query failure.')
@@ -3039,8 +3187,9 @@ Describe 'Read-only SSAS DMV collector' {
         $result.Status | Should -Be 'Partial'
         ($result.Rowsets | Where-Object Rowset -eq 'DISCOVER_PROPERTIES').Status | Should -Be 'Failed'
         $collectorErrors.Count | Should -BeGreaterThan 0
-        Test-Path (Join-Path $result.OutputPath 'DBSCHEMA_CATALOGS.xml') | Should -BeTrue
-        Test-Path (Join-Path $result.OutputPath 'DISCOVER_PROPERTIES.xml') | Should -BeFalse
+        $dmvEvidencePath = Join-Path $TestDrive 'PartialDmv/runs/synthetic-dmv-004/SYN-SSAS-04/ssas/dmv'
+        Test-Path (Join-Path $dmvEvidencePath 'DBSCHEMA_CATALOGS.xml') | Should -BeTrue
+        Test-Path (Join-Path $dmvEvidencePath 'DISCOVER_PROPERTIES.xml') | Should -BeFalse
     }
 
     It 'rejects malformed response XML without persisting the unvalidated payload' {
@@ -3074,17 +3223,17 @@ Describe 'Read-only SSAS DMV collector' {
             if ($Query -like '*DISCOVER_SCHEMA_ROWSETS*') {
                 return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>DISCOVER_PROPERTIES</SchemaName></row><row><SchemaName>TMSCHEMA_TABLES</SchemaName></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DBSCHEMA_CATALOGS') {
+            if ($Query -eq 'SELECT CATALOG_NAME FROM $SYSTEM.DBSCHEMA_CATALOGS') {
                 return '<root><row><CATALOG_NAME>Model/One</CATALOG_NAME></row><row><CATALOG_NAME>Model Two</CATALOG_NAME></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DISCOVER_PROPERTIES') {
+            if ($Query -eq "SELECT PropertyName, Value FROM `$SYSTEM.DISCOVER_PROPERTIES WHERE PropertyName IN ('ProductVersion', 'ProductLevel', 'Edition', 'ServerMode', 'ServerType')") {
                 return '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.synthetic</Value></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.TMSCHEMA_TABLES' -and $Database -eq 'Model/One') {
-                return '<root><row><Name>FirstModelTable</Name></row></root>'
+            if ($Query -eq 'SELECT ID FROM $SYSTEM.TMSCHEMA_TABLES' -and $Database -eq 'Model/One') {
+                return '<root><row><ID>1</ID></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.TMSCHEMA_TABLES' -and $Database -eq 'Model Two') {
-                return '<root><row><Name>SecondModelTable</Name></row></root>'
+            if ($Query -eq 'SELECT ID FROM $SYSTEM.TMSCHEMA_TABLES' -and $Database -eq 'Model Two') {
+                return '<root><row><ID>2</ID></row></root>'
             }
             throw "Unexpected query or catalog context: $Query ($Database)"
         }
@@ -3099,26 +3248,26 @@ Describe 'Read-only SSAS DMV collector' {
 
         $tableResults = @($result.Rowsets | Where-Object Rowset -eq 'TMSCHEMA_TABLES')
         $tableResults.Count | Should -Be 2
-        @($tableResults.CatalogName | Sort-Object) | Should -Be @('Model Two', 'Model/One')
+        @($tableResults.CatalogId | Sort-Object -Unique) | Should -Be @('catalog-0001', 'catalog-0002')
         @($tableResults | Where-Object Status -eq 'Succeeded').Count | Should -Be 2
         foreach ($tableResult in $tableResults) {
-            $tableResult.RawPath | Should -Match 'catalog-[0-9a-f]{16}\\TMSCHEMA_TABLES\.xml$'
-            Test-Path $tableResult.RawPath | Should -BeTrue
+            $rawPath = Join-Path (Join-Path $TestDrive 'CatalogScopedDmv') "runs/synthetic-dmv-006/SYN-SSAS-06/ssas/dmv/$($tableResult.CatalogId)/TMSCHEMA_TABLES.xml"
+            Test-Path $rawPath | Should -BeTrue
         }
         Should -Invoke Invoke-ASCmd -ModuleName SSAS.HealthCheck -Times 5
     }
 
-    It 'redacts connection strings and secrets before raw evidence is written' {
+    It 'projects DMV queries and redacts sensitive values before raw evidence is written' {
         Mock -CommandName Invoke-ASCmd -ModuleName SSAS.HealthCheck {
             param($Server, $Query, $Database)
             if ($Query -like '*DISCOVER_SCHEMA_ROWSETS*') {
-                return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>TMSCHEMA_DATA_SOURCES</SchemaName></row></root>'
+                return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>DISCOVER_PROPERTIES</SchemaName></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.DBSCHEMA_CATALOGS') {
-                return '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>'
+            if ($Query -eq 'SELECT CATALOG_NAME FROM $SYSTEM.DBSCHEMA_CATALOGS') {
+                return '<root><row><CATALOG_NAME>SYNTHETIC_CUSTOMER_NAME_CANARY</CATALOG_NAME></row></root>'
             }
-            if ($Query -eq 'SELECT * FROM $SYSTEM.TMSCHEMA_DATA_SOURCES') {
-                return '<root><row><Name>Warehouse</Name><ConnectionString>Data Source=synthetic;Password=do-not-store</ConnectionString></row><row><Name>SecretSetting</Name><Value>secret-value</Value></row></root>'
+            if ($Query -eq "SELECT PropertyName, Value FROM `$SYSTEM.DISCOVER_PROPERTIES WHERE PropertyName IN ('ProductVersion', 'ProductLevel', 'Edition', 'ServerMode', 'ServerType')") {
+                return '<root><!--SYNTHETIC_COMMAND_CANARY--><row marker="SYNTHETIC_CUSTOMER_HOST_CANARY"><PropertyName>ProductVersion</PropertyName><Value><![CDATA[Data Source=synthetic;Password=do-not-store]]></Value></row><row><PropertyName>CustomerProperty</PropertyName><Value>secret-value</Value></row></root>'
             }
             throw "Unexpected query in redaction test: $Query"
         }
@@ -3131,13 +3280,21 @@ Describe 'Read-only SSAS DMV collector' {
             -OutputRoot (Join-Path $TestDrive 'RedactedDmv') `
             -Confirm:$false
 
-        $dataSource = $result.Rowsets | Where-Object Rowset -eq 'TMSCHEMA_DATA_SOURCES'
-        $dataSource.RedactionState | Should -Be 'Applied'
-        $rawText = Get-Content -LiteralPath $dataSource.RawPath -Raw
-        $jsonText = Get-Content -LiteralPath $dataSource.JsonPath -Raw
-        $rawText | Should -Not -Match 'do-not-store|secret-value'
+        $propertyResult = $result.Rowsets | Where-Object Rowset -eq 'DISCOVER_PROPERTIES'
+        $propertyResult.RedactionState | Should -Be 'Applied'
+        $propertyResult.ExcludedFieldCount | Should -BeGreaterThan 0
+        $propertyResult.RedactedFieldCount | Should -Be 1
+        $propertyPath = Join-Path $TestDrive 'RedactedDmv/runs/synthetic-dmv-007/SYN-SSAS-07/ssas/dmv/DISCOVER_PROPERTIES'
+        $rawText = Get-Content -LiteralPath ($propertyPath + '.xml') -Raw
+        $jsonText = Get-Content -LiteralPath ($propertyPath + '.json') -Raw
+        $rawText | Should -Not -Match 'do-not-store|secret-value|SYNTHETIC_COMMAND_CANARY|SYNTHETIC_CUSTOMER_HOST_CANARY'
         $jsonText | Should -Not -Match 'do-not-store|secret-value'
-        $rawText | Should -Match '\[REDACTED\]'
+        $rawText | Should -Not -Match 'ConnectionString|secret-value|do-not-store'
+        $rawText | Should -Not -Match 'SYNTHETIC_CUSTOMER_NAME_CANARY'
+        $query = (Get-Content -LiteralPath (Join-Path $TestDrive 'RedactedDmv/runs/synthetic-dmv-007/SYN-SSAS-07/ssas/dmv/collector-status.json') -Raw |
+            ConvertFrom-Json).Rowsets | Where-Object Rowset -eq 'DISCOVER_PROPERTIES'
+        $query.Status | Should -Be 'Succeeded'
+        $query.RedactionState | Should -Be 'Applied'
     }
 
     It 'does not connect or create output under WhatIf' {
@@ -3188,9 +3345,8 @@ Describe 'Read-only Azure VM evidence collector' {
             $null = New-Item -ItemType Directory -Path $Path -Force
             [pscustomobject]@{
                 ServerId = 'SYN-AZURE-01'
-                InstanceId = 'SYN-AZURE-01\TABULAR'
+                InstanceId = 'instance-0001'
                 Platform = 'AzureVM'
-                AzureResourceId = $ResourceId
             } | Export-Csv -LiteralPath (Join-Path $Path 'inventory.csv') -Encoding utf8
             [ordered]@{
                 PackageSchemaVersion = '1.0.0'
@@ -3211,7 +3367,7 @@ Describe 'Read-only Azure VM evidence collector' {
         {
             Get-SsasHealthAzureVMEvidence `
                 -ServerId 'SYN-AZURE-01' `
-                -InstanceId 'SYN-AZURE-01\TABULAR' `
+                -InstanceId 'instance-0001' `
                 -RunId 'azure-approval-001' `
                 -ResourceId $script:AzureTestResourceId `
                 -OutputRoot $outputRoot `
@@ -3221,7 +3377,7 @@ Describe 'Read-only Azure VM evidence collector' {
 
         $whatIfResult = Get-SsasHealthAzureVMEvidence `
             -ServerId 'SYN-AZURE-01' `
-            -InstanceId 'SYN-AZURE-01\TABULAR' `
+            -InstanceId 'instance-0001' `
             -RunId 'azure-approval-001' `
             -ResourceId $script:AzureTestResourceId `
             -OutputRoot $outputRoot `
@@ -3234,7 +3390,7 @@ Describe 'Read-only Azure VM evidence collector' {
         Should -Invoke -CommandName Invoke-RestMethod -ModuleName SSAS.HealthCheck -Times 0
     }
 
-    It 'rejects malformed or inventory-mismatched resource IDs before making requests' {
+    It 'rejects malformed resource IDs and mismatched instance aliases before making requests' {
         $outputRoot = Join-Path $TestDrive 'AzureResourceValidation'
         New-SyntheticAzureDirectPackage -Path $outputRoot -RunId 'azure-resource-001'
         $token = ConvertTo-SecureString 'synthetic-token' -AsPlainText -Force
@@ -3243,7 +3399,7 @@ Describe 'Read-only Azure VM evidence collector' {
         {
             Get-SsasHealthAzureVMEvidence `
                 -ServerId 'SYN-AZURE-01' `
-                -InstanceId 'SYN-AZURE-01\TABULAR' `
+                -InstanceId 'instance-0001' `
                 -RunId 'azure-resource-001' `
                 -ResourceId '/subscriptions/not-a-guid/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/syn-azure-01' `
                 -OutputRoot $outputRoot `
@@ -3255,9 +3411,9 @@ Describe 'Read-only Azure VM evidence collector' {
         {
             Get-SsasHealthAzureVMEvidence `
                 -ServerId 'SYN-AZURE-01' `
-                -InstanceId 'SYN-AZURE-01\TABULAR' `
+                -InstanceId 'instance-0002' `
                 -RunId 'azure-resource-001' `
-                -ResourceId '/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/syn-azure-01' `
+                -ResourceId $script:AzureTestResourceId `
                 -OutputRoot $outputRoot `
                 -AccessToken $token `
                 -ApproveAzureRead `
@@ -3373,7 +3529,8 @@ Describe 'Read-only Azure VM evidence collector' {
         $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
         $metrics.Metrics.Count | Should -Be 7
         $metrics.Metrics[0].Samples[0].Value | Should -Be 2.5
-        $result.EvidencePaths.Count | Should -Be 2
+        Test-Path $vmPath | Should -BeTrue
+        Test-Path $metricsPath | Should -BeTrue
         Should -Invoke -CommandName Invoke-RestMethod -ModuleName SSAS.HealthCheck -Times 8
     }
 
@@ -3476,13 +3633,11 @@ Describe 'Read-only Azure VM evidence collector' {
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $resourceMismatchRoot
         $vmPath = Join-Path $resourceMismatchRoot 'runs/synthetic-pilot-001/SYN-AZURE-01/azure/vm-inventory.json'
         $vmEvidence = Get-Content -LiteralPath $vmPath -Raw | ConvertFrom-Json
-        $vmEvidence.ResourceId = '/subscriptions/00000000-0000-0000-0000-000000000002/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/syn-azure-01'
+        $vmEvidence.InstanceId = 'instance-0003'
         $vmEvidence | ConvertTo-Json | Set-Content -LiteralPath $vmPath
-        New-SsasHealthEvidenceManifest -PackageRoot $resourceMismatchRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport -Confirm:$false |
-            Out-Null
         {
-            Import-SsasHealthOfflineEvidence -PackageRoot $resourceMismatchRoot
-        } | Should -Throw '*Azure evidence provenance does not match*'
+            New-SsasHealthEvidenceManifest -PackageRoot $resourceMismatchRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport -Confirm:$false
+        } | Should -Throw '*Source status identity does not match the inventory*'
 
         $captureMismatchRoot = Join-Path $TestDrive 'AzureCaptureProvenanceMismatch'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $captureMismatchRoot
@@ -3607,10 +3762,8 @@ Describe 'Azure direct collector orchestration' {
                 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'package.json')
                 [pscustomobject]@{
                     ServerId = 'SYN-XE-01'
-                    InstanceId = 'SYN-XE-01\TABULAR'
+                    InstanceId = 'instance-0001'
                     Platform = 'OnPremises'
-                    HostName = 'synthetic-host'
-                    SSASInstance = 'synthetic-ssas'
                 } | Export-Csv -LiteralPath (Join-Path $root 'inventory.csv')
                 $root
             }
@@ -3656,6 +3809,7 @@ Describe 'Azure direct collector orchestration' {
                     return
                 }
                 if ($Query -match 'DISCOVER_RING_BUFFERS') {
+                    $Query | Should -Be "SELECT SESSION_NAME, EVENT_NAME, EVENT_CREATION_TIME FROM `$SYSTEM.DISCOVER_RING_BUFFERS WHERE SESSION_NAME = '$script:SSASXEventSessionName'"
                     return @"
     <root>
       <row>

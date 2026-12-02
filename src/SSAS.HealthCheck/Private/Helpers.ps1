@@ -487,18 +487,6 @@ function Assert-SsasHealthSqlAgentQueryCatalog {
     }
 }
 
-function Get-SsasHealthSafeCatalogDirectoryName {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateNotNullOrEmpty()]
-        [string] $CatalogName
-    )
-
-    $bytes = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($CatalogName))
-    'catalog-' + [Convert]::ToHexString($bytes).ToLowerInvariant().Substring(0, 16)
-}
-
 function ConvertTo-SsasHealthRedactedXml {
     [CmdletBinding()]
     param(

@@ -8,7 +8,6 @@
     "RunId",
     "ServerId",
     "InstanceId",
-    "TargetComputerName",
     "CollectedAtUtc",
     "OperatingSystem",
     "ComputerSystem",
@@ -22,37 +21,117 @@
     "Components"
   ],
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "ServerId": { "type": "string", "minLength": 1 },
     "InstanceId": { "type": "string", "minLength": 1 },
-    "TargetComputerName": { "type": "string", "minLength": 1 },
     "CollectedAtUtc": { "type": "string", "format": "date-time" },
-    "OperatingSystem": { "type": "array" },
-    "ComputerSystem": { "type": "array" },
-    "Processors": { "type": "array" },
-    "PageFiles": { "type": "array" },
-    "RelevantServices": { "type": "array" },
-    "NetworkAdapters": { "type": "array" },
-    "TimeZone": { "type": "array" },
+    "OperatingSystem": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Caption": { "type": ["string", "null"] },
+          "Version": { "type": ["string", "null"] },
+          "BuildNumber": { "type": ["string", "null"] },
+          "OSArchitecture": { "type": ["string", "null"] },
+          "LastBootUpTime": { "type": ["string", "null"] },
+          "TotalVisibleMemorySize": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ComputerSystem": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "NumberOfProcessors": { "type": ["integer", "number", "null"] },
+          "NumberOfLogicalProcessors": { "type": ["integer", "number", "null"] },
+          "TotalPhysicalMemory": { "type": ["integer", "number", "null"] },
+          "HypervisorPresent": { "type": ["boolean", "null"] },
+          "PCSystemType": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Processors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "NumberOfCores": { "type": ["integer", "number", "null"] },
+          "NumberOfLogicalProcessors": { "type": ["integer", "number", "null"] },
+          "MaxClockSpeed": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "PageFiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "AllocatedBaseSize": { "type": ["integer", "number", "null"] },
+          "CurrentUsage": { "type": ["integer", "number", "null"] },
+          "PeakUsage": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "RelevantServices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "State": { "type": ["string", "null"] },
+          "StartMode": { "type": ["string", "null"] },
+          "DelayedAutoStart": { "type": ["boolean", "string", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "NetworkAdapters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "NetEnabled": { "type": ["boolean", "null"] },
+          "NetConnectionStatus": { "type": ["integer", "number", "null"] },
+          "Speed": { "type": ["integer", "number", "null"] },
+          "PhysicalAdapter": { "type": ["boolean", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "TimeZone": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "Bias": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
     "RedactionState": { "const": "Applied" },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
     "Components": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["Component", "ClassName", "Required", "Status", "RecordCount"],
+        "required": ["Component", "Required", "Status", "RecordCount"],
         "properties": {
           "Component": { "type": "string" },
-          "ClassName": { "type": "string" },
           "Required": { "type": "boolean" },
           "Status": { "enum": ["Succeeded", "Failed", "NotApplicable"] },
           "RecordCount": { "type": "integer", "minimum": 0 },
-          "Sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
-          "ErrorCode": { "type": ["string", "null"] }
-        }
+          "ErrorCode": { "type": ["string", "null"] },
+          "ErrorMessage": { "type": ["string", "null"] }
+        },
+        "additionalProperties": false
       }
     }
   },
-  "additionalProperties": true
+  "additionalProperties": false
 }

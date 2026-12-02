@@ -40,6 +40,8 @@ function Invoke-SsasHealthBaseline {
             -RuleResultsPath $ruleResults.OutputPath `
             -RulesPath $RulesPath
         $reports = Publish-SsasHealthHealthReport -PackageRoot $PackageRoot
+        # A completion event is valid only after every generated output passes privacy validation.
+        Assert-SsasHealthPrivacyOutputTree -PackageRoot $PackageRoot
     }
     catch {
         $originalError = $_

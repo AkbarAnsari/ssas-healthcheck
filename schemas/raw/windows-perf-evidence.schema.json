@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "CapturedAtUtc", "Status", "Counters", "Samples"],
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
@@ -57,7 +57,7 @@
           },
           "TimestampUtc": { "type": "string", "format": "date-time" },
           "SampleWindowSeconds": { "type": "number", "exclusiveMinimum": 0 },
-          "InstanceName": { "type": ["string", "null"] },
+          "InstanceName": { "const": null },
           "Value": { "type": "number", "minimum": 0 },
           "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
         },

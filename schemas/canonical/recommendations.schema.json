@@ -5,17 +5,18 @@
   "type": "object",
   "required": ["RecommendationSchemaVersion", "RunId", "Recommendations"],
   "properties": {
-    "RecommendationSchemaVersion": { "const": "1.0.0" },
+    "RecommendationSchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "Recommendations": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["RecommendationId", "FindingId", "ServerId", "RuleId", "Priority", "Text", "ReviewStatus", "EvidenceIds"],
+        "required": ["RecommendationId", "FindingId", "ServerId", "InstanceId", "RuleId", "Priority", "Text", "ReviewStatus", "EvidenceIds"],
         "properties": {
           "RecommendationId": { "type": "string", "pattern": "^recommendation-[0-9a-f]{24}$" },
           "FindingId": { "type": "string", "pattern": "^finding-[0-9a-f]{24}$" },
-          "ServerId": { "type": "string", "minLength": 1 },
+          "ServerId": { "type": "string", "pattern": ".*\\S.*" },
+          "InstanceId": { "type": "string", "pattern": ".*\\S.*" },
           "RuleId": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]{2,63}$" },
           "Priority": { "enum": ["P1", "P2", "P3", "P4"] },
           "Text": { "type": "string", "minLength": 1 },

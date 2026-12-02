@@ -12,6 +12,9 @@
 - Failed ZIP packages remain isolated in quarantine with a sidecar status record. Archive extraction limits cap entries, individual and total expanded sizes, and compression ratio.
 - Manifest paths must be relative and remain inside the package root; package-to-manifest hash, artifact sizes, and SHA-256 values are checked. The hash chain is not a digital signature.
 - Known raw artifacts are validated against versioned schemas during import. Recognized explicit collection timestamps are retained separately from file modification time; freshness requires caller-supplied thresholds, and absent or invalid evidence is never inferred to be current.
+- Privacy policy `1.1.0` and per-field rowset allowlists under `config/privacy/` govern collector output and offline verification. SSAS queries request only approved columns, and unused rowsets are excluded. Direct DMV collection removes unknown fields before writing; offline packages with unknown fields, unsupported evidence paths, missing privacy provenance, or detected sensitive content are rejected. See [the evidence privacy model](security/evidence-privacy-model.md).
+- Catalog-scoped SSAS artifacts use opaque `catalog-####` path aliases. Package inventories contain only the allowlisted `ServerId`, `InstanceId`, and `Platform` fields; offline sealing aliases source instance values in the package copy and does not modify the source inventory.
+- Raw evidence and source inventory are treated as immutable inputs after collection. Manifest creation, import, normalization, and reporting verify or derive from them without rewriting their contents; SHA-256 commitments detect changes but do not prevent them.
 - XML resolution is disabled during normalization.
 - Rule operators are allowlisted; `Fix` and `Expression` properties are rejected. No expression evaluator exists.
 - Missing required evidence forces `Incomplete`, never `Healthy`.

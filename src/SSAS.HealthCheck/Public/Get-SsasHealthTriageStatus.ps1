@@ -26,53 +26,24 @@ function Get-SsasHealthTriageStatus {
         [string] $RuleResultsPath
     )
 
-    $completeness = Read-SsasHealthJson -Path $CompletenessPath
-    $rules = Read-SsasHealthJson -Path $RuleResultsPath
-    $severityRank = @{ Informational = 0; Low = 1; Medium = 2; High = 3; Critical = 4 }
-    $scorePenalty = @{ Informational = 0; Low = 5; Medium = 10; High = 25; Critical = 40 }
-    $failedRules = @($rules.Results | Where-Object { -not $_.Passed })
-    foreach ($rule in $failedRules) {
-        if (-not $severityRank.ContainsKey([string]$rule.Severity)) {
-            throw [System.IO.InvalidDataException]::new("Unsupported rule severity '$($rule.Severity)'.")
-        }
+    $completenessFullPath = Get-SsasHealthFullPath -Path $CompletenessPath
+    $ruleResultsFullPath = Get-SsasHealthFullPath -Path $RuleResultsPath
+    $normalizedRoot = Split-Path -Parent $completenessFullPath
+    if ([System.IO.Path]::GetDirectoryName($ruleResultsFullPath) -cne $normalizedRoot) {
+        throw [System.IO.InvalidDataException]::new('Triage inputs must be beside the same normalized canonical dataset.')
     }
-
+    $canonicalPath = Join-Path $normalizedRoot 'canonical-evidence.json'
+    $verifiedCanonical = Read-SsasHealthVerifiedCanonicalEvidence -CanonicalPath $canonicalPath
+    $completeness = Read-SsasHealthVerifiedCompleteness `
+        -CompletenessPath $completenessFullPath `
+        -VerifiedCanonical $verifiedCanonical
+    $rules = Read-SsasHealthVerifiedRuleResultSet `
+        -RuleResultsPath $ruleResultsFullPath `
+        -VerifiedCanonical $verifiedCanonical
     $triage = foreach ($server in @($completeness.Servers | Sort-Object ServerId)) {
-        $serverFailedRules = @($failedRules | Where-Object {
-                [string]$_.ServerId -eq [string]$server.ServerId
-            })
-        $highRisk = @($serverFailedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 3 }).Count -gt 0
-        $review = @($serverFailedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 1 }).Count -gt 0
-        $status = if ($server.Status -ne 'Complete') {
-            'Incomplete'
-        }
-        elseif ($highRisk) {
-            'DeepDive'
-        }
-        elseif ($review) {
-            'Review'
-        }
-        else {
-            'Healthy'
-        }
-        $score = if ($status -eq 'Incomplete') { $null } else {
-            $penalty = ($serverFailedRules | ForEach-Object { $scorePenalty[[string]$_.Severity] } | Measure-Object -Sum).Sum
-            [Math]::Max(0, 100 - [int]$penalty)
-        }
-        [pscustomobject]@{
-            ServerId        = $server.ServerId
-            InstanceId      = $server.InstanceId
-            Status          = $status
-            Score           = $score
-            HardTriggers    = @($serverFailedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 3 } | ForEach-Object RuleId)
-            RuleIds         = @($serverFailedRules | ForEach-Object RuleId | Sort-Object -Unique)
-            EvidenceIds     = @($server.EvidenceIds)
-            ReasonCodes     = @($serverFailedRules | ForEach-Object ReasonCode | Sort-Object -Unique)
-            Confidence      = if ($status -eq 'Incomplete') { 'Low' } elseif ($serverFailedRules.Count -gt 0) { 'Medium' } else { 'High' }
-            Reviewer        = $null
-            Override        = $null
-            OverrideReason  = $null
-        }
+        Get-SsasHealthTriageDecision `
+            -Completeness $server `
+            -RuleResults @($rules.Results | Where-Object ServerId -eq $server.ServerId)
     }
 
     $output = [ordered]@{

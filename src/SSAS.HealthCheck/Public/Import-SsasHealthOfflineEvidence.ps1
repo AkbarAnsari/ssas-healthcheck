@@ -59,8 +59,13 @@ function Import-SsasHealthOfflineEvidence {
     if (-not (Test-Json -LiteralPath $manifestFile -SchemaFile $manifestSchemaPath -ErrorAction Stop)) {
         throw [System.IO.InvalidDataException]::new('Evidence manifest does not match the manifest schema.')
     }
-    if ($package.PackageSchemaVersion -ne '1.0.0' -or $manifest.ManifestVersion -ne '1.0.0') {
+    if ($package.PackageSchemaVersion -ne '1.0.0' -or $manifest.ManifestVersion -ne '1.1.0') {
         throw [System.IO.InvalidDataException]::new('Unsupported evidence package or manifest version.')
+    }
+    $privacyPolicy = Get-SsasHealthPrivacyPolicy
+    if ([string]$manifest.PrivacyPolicyVersion -cne [string]$privacyPolicy.Policy.PolicyVersion -or
+        [string]$manifest.PrivacyValidationStatus -cne 'Passed') {
+        throw [System.IO.InvalidDataException]::new('Manifest privacy policy version or validation status is not accepted.')
     }
     if ([string]$package.RunId -ne [string]$manifest.RunId) {
         throw [System.IO.InvalidDataException]::new('Package and manifest RunId values do not match.')
@@ -69,6 +74,10 @@ function Import-SsasHealthOfflineEvidence {
         (Get-SsasHealthSha256 -Path $manifestFile) -ne ([string]$package.ManifestSha256).ToLowerInvariant()) {
         throw [System.IO.InvalidDataException]::new('Manifest SHA-256 does not match the package commitment.')
     }
+    Assert-SsasHealthPrivacyObject -Value $manifest -Policy $privacyPolicy.Policy `
+        -ArtifactPath 'manifest.json' -FieldPath '$'
+    Assert-SsasHealthPrivacyObject -Value $package -Policy $privacyPolicy.Policy `
+        -ArtifactPath 'package.json' -FieldPath '$'
     if ([int]$manifest.ArtifactCount -ne @($manifest.Artifacts).Count) {
         throw [System.IO.InvalidDataException]::new('Manifest ArtifactCount does not match the artifacts array.')
     }
@@ -93,11 +102,9 @@ function Import-SsasHealthOfflineEvidence {
         $null = $inventoryServerIds.Add([string]$server.ServerId)
     }
     $instanceByServer = @{}
-    $inventoryRowByServer = @{}
     $azureCaptureByServer = @{}
     foreach ($server in $inventory) {
         $instanceByServer[[string]$server.ServerId] = [string]$server.InstanceId
-        $inventoryRowByServer[[string]$server.ServerId] = $server
     }
 
     $verified = 0
@@ -168,6 +175,18 @@ function Import-SsasHealthOfflineEvidence {
         if ((Get-SsasHealthSha256 -Path $artifactPath) -ne ([string]$artifact.Sha256).ToLowerInvariant()) {
             throw [System.IO.InvalidDataException]::new("Artifact SHA-256 mismatch: $($artifact.RelativePath)")
         }
+        $privacyResult = Assert-SsasHealthPrivacyEvidence -Path $artifactPath -RelativePath $relativePath
+        if ([string]$artifact.PrivacyPolicyVersion -cne [string]$privacyResult.PolicyVersion -or
+            [string]$artifact.PrivacyValidationStatus -cne 'Passed' -or
+            [string]$artifact.PrivacyValidationStatus -cne [string]$privacyResult.ValidationStatus -or
+            [bool]$artifact.RedactionApplied -ne [bool]$privacyResult.RedactionApplied -or
+            [int]$artifact.RedactedFieldCount -ne [int]$privacyResult.RedactedFieldCount -or
+            [int]$artifact.ExcludedFieldCount -ne [int]$privacyResult.ExcludedFieldCount -or
+            [bool]$artifact.PseudonymizationApplied -ne [bool]$privacyResult.PseudonymizationApplied -or
+            [int]$artifact.SensitiveContentFindingCount -ne [int]$privacyResult.SensitiveContentFindingCount -or
+            (@($artifact.PrivacyReasonCodes) -join ',') -cne (@($privacyResult.PrivacyReasonCodes) -join ',')) {
+            throw [System.IO.InvalidDataException]::new("Artifact privacy provenance is missing or does not match '$relativePath'.")
+        }
         $sourceStatus = Get-SsasHealthArtifactSourceStatus -PackageRoot $root -RelativePath $relativePath `
             -RunId ([string]$manifest.RunId) -ServerId ([string]$artifact.ServerId) `
             -InstanceId ([string]$artifact.InstanceId)
@@ -183,19 +202,17 @@ function Import-SsasHealthOfflineEvidence {
         }
         if ($relativePath -match '(?i)^runs/[^/]+/([^/]+)/azure/(vm-inventory|monitor-metrics)\.json$') {
             $serverId = $Matches[1]
-            $inventoryServer = $inventoryRowByServer[$serverId]
-            if ([string]$inventoryServer.Platform -ine 'AzureVM' -or
-                'AzureResourceId' -notin @($inventoryServer.PSObject.Properties.Name)) {
-                throw [System.IO.InvalidDataException]::new("Azure evidence requires an AzureVM inventory row with AzureResourceId: $relativePath")
+            $inventoryServer = @($inventory | Where-Object { [string]$_.ServerId -ceq $serverId })
+            if ($inventoryServer.Count -ne 1 -or [string]$inventoryServer[0].Platform -ine 'AzureVM') {
+                throw [System.IO.InvalidDataException]::new("Azure evidence requires a matching AzureVM inventory row: $relativePath")
             }
             $azureEvidence = Read-SsasHealthJson -Path $artifactPath
             $captureFileName = [System.IO.Path]::GetFileName($relativePath)
             Assert-SsasHealthAzureEvidencePayload -Evidence $azureEvidence -FileName $captureFileName
             if ([string]$azureEvidence.RunId -cne [string]$manifest.RunId -or
                 [string]$azureEvidence.ServerId -cne $serverId -or
-                [string]$azureEvidence.InstanceId -cne [string]$inventoryServer.InstanceId -or
-                [string]$azureEvidence.CollectionMode -cne [string]$package.CollectionMode -or
-                [string]$azureEvidence.ResourceId -ine [string]$inventoryServer.AzureResourceId) {
+                [string]$azureEvidence.InstanceId -cne [string]$inventoryServer[0].InstanceId -or
+                [string]$azureEvidence.CollectionMode -cne [string]$package.CollectionMode) {
                 throw [System.IO.InvalidDataException]::new("Azure evidence provenance does not match the package inventory: $relativePath")
             }
             if (-not $azureCaptureByServer.ContainsKey($serverId)) {

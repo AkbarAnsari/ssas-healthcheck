@@ -22,7 +22,7 @@ EvidencePack (raw files unchanged) --> manifest.json (relative path + SHA-256)
 Offline package validation --> completeness (incomplete cannot be Healthy)
           |
           v
-Canonical evidence 1.0.0 --> data-only reviewed rules --> findings/recommendations --> triage
+Verified raw evidence --> canonical evidence 1.0.0 --> explicit server partitions --> server-bound rules --> findings/recommendations --> triage
           |
           v
 CSV / JSON / HTML reports (Deep Dive also verifies raw captures)
@@ -39,9 +39,13 @@ The logical package layout is `package.json`, `manifest.json`, `inventory.csv`, 
 
 The direct runner invokes the approved SSAS, Windows host, and Windows performance counter collectors for one explicit server, optionally adds bounded Deep Dive PerfMon capture when explicitly approved, optionally invokes SQL Agent against a separately specified SQL Server instance, and optionally reads Azure VM/Monitor evidence for an inventory-matched AzureVM. Azure requests use per-call timeouts and cancellation checks between requests; the token is not written to evidence, manifests, status, or errors. The estate runner applies the baseline collector sequence to each inventory row and assesses the combined evidence once. With Azure approval, it passes the token only to AzureVM rows and propagates cancellation between servers; a cancelled in-progress server is checkpointed with its verified artifact snapshot so resume can safely reset it. Its `logs/estate-state.json` checkpoint records input hashes, per-server states, and artifact snapshots; it is operational metadata excluded from the evidence manifest. Resume requires unchanged RunId, inventory, rules, and server set. Successful server artifacts are skipped only after path, size, and hash verification. Partial or failed server trees are retried only after their snapshots verify; before retry, the existing manifest commitment is verified and removed, then the manifest is regenerated after collection. Unrecognized artifacts from an interrupted in-progress server are rejected rather than overwritten. An exclusive file lock prevents concurrent writers.
 
-For multi-server packages, report publication adds a descriptive estate comparison derived from schema-validated canonical evidence, completeness, model inventory, and triage outputs. Its source EvidenceIds and SHA-256 values must match the verified manifest. It reports per-server host/model metrics and observed numeric ranges, marks unavailable measurements as null, and does not introduce thresholds, health conclusions, or recommendations. Single-server report behavior is unchanged.
+For multi-server packages, report publication adds a descriptive estate comparison derived from schema-validated canonical evidence, completeness, model inventory, and triage outputs. Canonical payloads and provenance are rechecked against manifest-verified raw files at each consumer boundary; the model inventory is recomputed from that canonical source before use. Source EvidenceIds and SHA-256 values must match the verified manifest, and each server-associated artifact must match its inventory server and instance alias. Direct and offline synthetic fixtures must produce equivalent semantic canonical records after collection-mode provenance is excluded. The report marks unavailable measurements as null and does not introduce thresholds, health conclusions, or recommendations. Single-server report behavior is unchanged.
 
 Failed declarative rules generate evidence-linked findings and static recommendation text from the reviewed rule catalog. Rule operators remain a fixed allowlist; additional rule text is validated as string data, HTML-encoded in reports, protected against formula execution in CSV, and never interpreted as a command. Recommendations require human review and do not alter triage scores.
+
+Assessment consumers verify an explicit partition for every inventory server before evaluating rules. Completeness, RuleResults, triage, findings, and recommendations carry server identity and are deterministically checked against that partition's successful evidence and inventory instance alias. Rule results must contain the same reviewed rule set for every server. A cross-server EvidenceId, instance mismatch, missing server association, or changed downstream score fails closed before report publication. Scores, confidence, findings, and triage for one server are derived only from that server's verified partition.
+
+An empty RuleResult `EvidenceIds` array is server-bound only when `EvidenceAssociation` is explicitly `ServerBoundMissingEvidence`, the referenced server is incomplete, and the rule did not pass. Legacy results without this explicit association or without `ServerId` are rejected, not interpreted as estate-wide findings. Completeness and evidence quality are verified before scores, confidence, Healthy decisions, or publishable triage.
 
 Offline import validates the package-to-manifest commitment, every listed artifact association/hash/size, and rejects unlisted package files other than package metadata and generated `normalized/`, `reports/`, and `logs/` outputs. ZIP import performs bounded preflight and extraction into a unique quarantine folder; the package verifier receives only the extracted package subdirectory. A verified result remains quarantined until the operator explicitly processes its returned `PackageRoot`.
 
@@ -60,3 +64,6 @@ Offline import validates the package-to-manifest commitment, every listed artifa
 - [ADR-0002: Extracted evidence directories only](adr/0002-extracted-evidence-only.md)
 - [ADR-0003: Versioned generic canonical evidence](adr/0003-canonical-evidence-v1.md)
 - [ADR-0004: Minimal structured assessment logging](adr/0004-assessment-logging.md)
+- [ADR-0005: Evidence capabilities and collection status](adr/0005-evidence-contract-and-status.md)
+- [ADR-0006: Canonical data integrity and parity](adr/0006-canonical-data-integrity-and-parity.md)
+- [ADR-0007: Server-isolated assessment](adr/0007-server-isolated-assessment.md)

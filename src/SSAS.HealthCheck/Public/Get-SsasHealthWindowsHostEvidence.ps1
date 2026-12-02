@@ -51,6 +51,7 @@ function Get-SsasHealthWindowsHostEvidence {
         [System.Management.Automation.PSCredential] $Credential
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $shortComputerName = ($ComputerName -split '\.', 2)[0]
     $isLocal = $ComputerName -in @('.', 'localhost', '127.0.0.1', $env:COMPUTERNAME) -or
         $shortComputerName -ieq $env:COMPUTERNAME
@@ -78,48 +79,48 @@ function Get-SsasHealthWindowsHostEvidence {
             Name = 'operating-system'
             ClassName = 'Win32_OperatingSystem'
             Required = $true
-            Properties = @('CSName', 'Caption', 'Version', 'BuildNumber', 'OSArchitecture', 'LastBootUpTime', 'TotalVisibleMemorySize')
+            Properties = @('Caption', 'Version', 'BuildNumber', 'OSArchitecture', 'LastBootUpTime', 'TotalVisibleMemorySize')
         },
         [pscustomobject]@{
             Name = 'computer-system'
             ClassName = 'Win32_ComputerSystem'
             Required = $true
-            Properties = @('Name', 'Manufacturer', 'Model', 'SystemType', 'NumberOfProcessors', 'NumberOfLogicalProcessors', 'TotalPhysicalMemory', 'HypervisorPresent', 'PCSystemType')
+            Properties = @('NumberOfProcessors', 'NumberOfLogicalProcessors', 'TotalPhysicalMemory', 'HypervisorPresent', 'PCSystemType')
         },
         [pscustomobject]@{
             Name = 'processors'
             ClassName = 'Win32_Processor'
             Required = $true
-            Properties = @('Name', 'Manufacturer', 'Family', 'NumberOfCores', 'NumberOfLogicalProcessors', 'MaxClockSpeed', 'SocketDesignation')
+            Properties = @('NumberOfCores', 'NumberOfLogicalProcessors', 'MaxClockSpeed')
         },
         [pscustomobject]@{
             Name = 'volumes'
             ClassName = 'Win32_LogicalDisk'
             Required = $true
             Filter = 'DriveType = 3'
-            Properties = @('DeviceID', 'FileSystem', 'DriveType', 'Size', 'FreeSpace')
+            Properties = @('FileSystem', 'DriveType', 'Size', 'FreeSpace')
         },
         [pscustomobject]@{
             Name = 'page-files'
             ClassName = 'Win32_PageFileUsage'
-            Properties = @('Name', 'AllocatedBaseSize', 'CurrentUsage', 'PeakUsage')
+            Properties = @('AllocatedBaseSize', 'CurrentUsage', 'PeakUsage')
         },
         [pscustomobject]@{
             Name = 'relevant-services'
             ClassName = 'Win32_Service'
             Filter = 'Name = ''W32Time'' OR Name = ''MSSQLServerOLAPService'' OR Name LIKE ''MSOLAP$%'''
-            Properties = @('Name', 'DisplayName', 'State', 'StartMode', 'DelayedAutoStart')
+            Properties = @('State', 'StartMode', 'DelayedAutoStart')
         },
         [pscustomobject]@{
             Name = 'network-adapters'
             ClassName = 'Win32_NetworkAdapter'
             Filter = 'PhysicalAdapter = TRUE'
-            Properties = @('Name', 'Manufacturer', 'NetConnectionID', 'NetEnabled', 'NetConnectionStatus', 'Speed', 'PhysicalAdapter')
+            Properties = @('NetEnabled', 'NetConnectionStatus', 'Speed', 'PhysicalAdapter')
         },
         [pscustomobject]@{
             Name = 'time-zone'
             ClassName = 'Win32_TimeZone'
-            Properties = @('Caption', 'Bias', 'StandardName', 'DaylightName')
+            Properties = @('Bias')
         }
     )
 
@@ -144,9 +145,6 @@ function Get-SsasHealthWindowsHostEvidence {
         try {
             $instances = @(Get-CimInstance @cimParameters)
             $selected = @($instances | Select-Object -Property $component.Properties)
-            $componentPath = Join-Path $evidencePath "$($component.Name).json"
-            Write-SsasHealthJson -InputObject @($selected) -Path $componentPath
-            $hash = Get-SsasHealthSha256 -Path $componentPath
             $componentData[$component.Name] = @($selected)
             $componentStatus = if ($selected.Count -gt 0) {
                 'Succeeded'
@@ -159,12 +157,9 @@ function Get-SsasHealthWindowsHostEvidence {
             }
             $componentResults.Add([pscustomobject]@{
                     Component = $component.Name
-                    ClassName = $component.ClassName
                     Required = [bool]$component.Required
                     Status = $componentStatus
                     RecordCount = $selected.Count
-                    Sha256 = $hash
-                    OutputPath = $componentPath
                     ErrorCode = if ($componentStatus -eq 'Failed') { 'EmptyRequiredCimResult' } else { $null }
                     ErrorMessage = if ($componentStatus -eq 'Failed') { 'Required CIM class returned no records.' } else { $null }
                 })
@@ -182,12 +177,9 @@ function Get-SsasHealthWindowsHostEvidence {
             $componentData[$component.Name] = @()
             $componentResults.Add([pscustomobject]@{
                     Component = $component.Name
-                    ClassName = $component.ClassName
                     Required = [bool]$component.Required
                     Status = 'Failed'
                     RecordCount = 0
-                    Sha256 = $null
-                    OutputPath = $null
                     ErrorCode = $exceptionType
                     ErrorMessage = 'CIM collection failed; exception details were not serialized.'
                 })
@@ -216,11 +208,10 @@ function Get-SsasHealthWindowsHostEvidence {
     $collectedAtUtc = [DateTime]::UtcNow.ToString('o')
 
     $hostConfig = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
-        TargetComputerName = $ComputerName
         CollectedAtUtc = $collectedAtUtc
         OperatingSystem = @($componentData['operating-system'])
         ComputerSystem = @($componentData['computer-system'])
@@ -234,7 +225,7 @@ function Get-SsasHealthWindowsHostEvidence {
         Status = $status
     }
     $storageConfig = [ordered]@{
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
@@ -253,7 +244,7 @@ function Get-SsasHealthWindowsHostEvidence {
     $result = [pscustomobject]@{
         CollectorName = 'Get-SsasHealthWindowsHostEvidence'
         CollectorVersion = '0.1.0'
-        SchemaVersion = '1.0.0'
+        SchemaVersion = '1.1.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
@@ -261,9 +252,6 @@ function Get-SsasHealthWindowsHostEvidence {
         Status = $status
         CollectedAtUtc = $collectedAtUtc
         Components = @($componentResults.ToArray())
-        HostConfigPath = Join-Path $evidencePath 'host-config.json'
-        StorageConfigPath = Join-Path $evidencePath 'storage-config.json'
-        OutputPath = $evidencePath
     }
     Write-SsasHealthJson -InputObject $result -Path (Join-Path $evidencePath 'collector-status.json')
     $result

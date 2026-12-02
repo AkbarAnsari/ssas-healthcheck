@@ -84,16 +84,10 @@ function Invoke-SsasHealthRuleEvaluation {
     $verified = Read-SsasHealthVerifiedCanonicalEvidence -CanonicalPath $CanonicalPath
     $canonical = $verified.Canonical
     $requirements = Read-SsasHealthEvidenceRequirementCatalog
-    $serverGroups = foreach ($server in @($verified.Inventory | Sort-Object ServerId)) {
-        $serverEvidence = @($verified.EvidenceByServer[[string]$server.ServerId].ToArray())
-        [pscustomobject]@{
-            Name = [string]$server.ServerId
-            Server = $server
-            Group = $serverEvidence
-        }
-    }
-    $results = foreach ($serverGroup in $serverGroups) {
-        $allServerEvidence = @($serverGroup.Group)
+    $serverPartitions = Get-SsasHealthServerAssessmentPartition -VerifiedCanonical $verified
+    $results = foreach ($serverId in @($serverPartitions.Keys | Sort-Object)) {
+        $serverGroup = $serverPartitions[$serverId]
+        $allServerEvidence = @($serverGroup.Evidence)
         $serverEvidence = @($allServerEvidence | Where-Object Status -eq 'Succeeded')
         $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $serverGroup.Server -Artifacts $allServerEvidence -Requirements $requirements)
         $observedCount = $serverEvidence.Count
@@ -103,7 +97,8 @@ function Invoke-SsasHealthRuleEvaluation {
                 'EvidenceCountAtLeast' { $observedCount -ge [int]$rule.Value }
             }
             $result = [pscustomobject]@{
-                ServerId    = [string]$serverGroup.Name
+                ServerId    = $serverId
+                InstanceId  = [string]$serverGroup.Server.InstanceId
                 RuleId      = [string]$rule.RuleId
                 Title       = [string]$rule.Title
                 Severity    = [string]$rule.Severity
@@ -112,6 +107,12 @@ function Invoke-SsasHealthRuleEvaluation {
                 Expected    = $rule.Value
                 Observed    = $observedCount
                 EvidenceIds = @($serverEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
+                EvidenceAssociation = if ($serverEvidence.Count -eq 0) {
+                    'ServerBoundMissingEvidence'
+                }
+                else {
+                    'VerifiedSameServerEvidence'
+                }
                 ReasonCode  = if ($passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
                 FindingDescription = if ($rule.ContainsKey('FindingDescription')) { [string]$rule.FindingDescription } else { $null }
                 RecommendationText = if ($rule.ContainsKey('RecommendationText')) { [string]$rule.RecommendationText } else { $null }
@@ -124,7 +125,7 @@ function Invoke-SsasHealthRuleEvaluation {
     }
 
     $output = [ordered]@{
-        RuleResultSchemaVersion = '1.0.0'
+        RuleResultSchemaVersion = '1.1.0'
         RunId                   = [string]$canonical.RunId
         Results                 = @($results)
     }

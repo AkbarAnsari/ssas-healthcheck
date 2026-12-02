@@ -5,16 +5,17 @@
   "type": "object",
   "required": ["FindingSchemaVersion", "RunId", "Findings"],
   "properties": {
-    "FindingSchemaVersion": { "const": "1.0.0" },
+    "FindingSchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "Findings": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["FindingId", "ServerId", "RuleId", "Title", "Description", "Severity", "Confidence", "Status", "EvidenceIds"],
+        "required": ["FindingId", "ServerId", "InstanceId", "RuleId", "Title", "Description", "Severity", "Confidence", "Status", "EvidenceIds"],
         "properties": {
           "FindingId": { "type": "string", "pattern": "^finding-[0-9a-f]{24}$" },
-          "ServerId": { "type": "string", "minLength": 1 },
+          "ServerId": { "type": "string", "pattern": ".*\\S.*" },
+          "InstanceId": { "type": "string", "pattern": ".*\\S.*" },
           "RuleId": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]{2,63}$" },
           "Title": { "type": "string", "minLength": 1 },
           "Description": { "type": "string", "minLength": 1 },

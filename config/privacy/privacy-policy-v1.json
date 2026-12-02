@@ -1,0 +1,29 @@
+{
+  "PolicyVersion": "1.1.0",
+  "UnknownFieldAction": {
+    "DirectCollection": "Remove",
+    "OfflineEvidence": "Reject"
+  },
+  "FreeFormTextAction": "Reject",
+  "Pseudonymization": "RemoveSensitiveNamesAndUseOpaqueAliases",
+  "RowsetFieldAllowlist": "rowset-field-allowlists-v1.json",
+  "AllowedInventoryFields": ["ServerId", "InstanceId", "Platform"],
+  "ContentDetectors": [
+    { "Id": "PrivateKeyBlock", "Pattern": "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "Severity": "Critical" },
+    { "Id": "BearerToken", "Pattern": "(?i)\\bBearer\\s+[A-Za-z0-9._~+/-]+=*", "Severity": "Critical" },
+    { "Id": "JwtLike", "Pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b", "Severity": "Critical" },
+    { "Id": "ConnectionString", "Pattern": "(?i)\\b(?:Data\\s+Source|Server|Host)\\s*=.{1,256}(?:;|$)", "Severity": "Critical" },
+    { "Id": "CredentialAssignment", "Pattern": "(?i)\\b(?:password|passwd|pwd|client_secret|access_token|api[_-]?key|account[_-]?key|access[_-]?key|sig)\\s*[:=]\\s*[^;\\s]{4,}", "Severity": "Critical" },
+    { "Id": "UsernameAssignment", "Pattern": "(?i)\\b(?:user\\s*id|username|login)\\s*[:=]\\s*[^;\\s]{2,}", "Severity": "High" },
+    { "Id": "SasToken", "Pattern": "(?i)(?:\\?|&)(?:sig|sv|sp|se|sr|st|skoid|sktid|skt|ske|sks|skv)=[A-Za-z0-9%/+:-]{4,}", "Severity": "Critical" },
+    { "Id": "CredentialUrl", "Pattern": "(?i)://[^/@\\s:]+:[^/@\\s]+@", "Severity": "High" },
+    { "Id": "EmailAddress", "Pattern": "\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", "Severity": "High" },
+    { "Id": "Ipv4Address", "Pattern": "(?<![0-9.])(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}(?![0-9.])", "Severity": "High" },
+    { "Id": "Ipv6Address", "Pattern": "(?i)(?<![0-9a-f])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![0-9a-f])", "Severity": "High" },
+    { "Id": "UncPath", "Pattern": "\\\\\\\\[^\\\\\\s]+\\\\[^\\s]+", "Severity": "High" },
+    { "Id": "SensitiveQueryCanary", "Pattern": "(?i)SYNTHETIC_(?:QUERY|COMMAND)_CANARY", "Severity": "Critical" },
+    { "Id": "SensitiveHostnameCanary", "Pattern": "(?i)SYNTHETIC_CUSTOMER_HOST_CANARY", "Severity": "High" },
+    { "Id": "SensitiveCustomerNameCanary", "Pattern": "(?i)SYNTHETIC_CUSTOMER_NAME_CANARY", "Severity": "High" },
+    { "Id": "SensitiveEmailCanary", "Pattern": "(?i)synthetic\\.customer\\.[A-Za-z0-9_-]+@example\\.invalid", "Severity": "High" }
+  ]
+}

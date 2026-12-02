@@ -37,6 +37,21 @@ Describe 'Assessment JSONL logging' {
         Test-Path -LiteralPath (Join-Path $root 'normalized/1.0.0/canonical-evidence.json') | Should -BeFalse
     }
 
+    It 'logs failure rather than completion when generated outputs fail privacy validation' {
+        $root = Join-Path $TestDrive 'PrivacyValidationLoggingEvidence'
+        & (Join-Path $script:repositoryRoot 'tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        Mock -CommandName Assert-SsasHealthPrivacyOutputTree -ModuleName SSAS.HealthCheck {
+            throw [System.IO.InvalidDataException]::new('Synthetic privacy validation failure.')
+        }
+
+        {
+            Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath (Join-Path $script:repositoryRoot 'config/rules/baseline.json')
+        } | Should -Throw '*Synthetic privacy validation failure*'
+        $events = @(Get-Content -LiteralPath (Join-Path $root 'logs/assessment.jsonl') |
+            ForEach-Object { (ConvertFrom-Json $_).Event })
+        $events | Should -Be @('BaselineStarted', 'BaselineFailed')
+    }
+
     It 'does not append to an incomplete JSONL record' {
         $root = Join-Path $TestDrive 'TruncatedLoggingEvidence'
         & (Join-Path $script:repositoryRoot 'tools/New-SyntheticEvidence.ps1') -OutputRoot $root

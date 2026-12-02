@@ -24,12 +24,13 @@ function Publish-SsasHealthHealthReport {
     $normalizedRoot = Join-Path $root 'normalized/1.0.0'
     $canonicalPath = Join-Path $normalizedRoot 'canonical-evidence.json'
     $completenessPath = Join-Path $normalizedRoot 'completeness.json'
+    $ruleResultsPath = Join-Path $normalizedRoot 'rule-results.json'
     $triagePath = Join-Path $normalizedRoot 'triage.json'
     $findingsPath = Join-Path $normalizedRoot 'findings.json'
     $recommendationsPath = Join-Path $normalizedRoot 'recommendations.json'
     $null = Test-SsasHealthEvidenceCompleteness -PackageRoot $root
     $verifiedCanonical = Read-SsasHealthVerifiedCanonicalEvidence -CanonicalPath $canonicalPath
-    foreach ($required in @($canonicalPath, $completenessPath, $triagePath, $findingsPath, $recommendationsPath)) {
+    foreach ($required in @($canonicalPath, $completenessPath, $ruleResultsPath, $triagePath, $findingsPath, $recommendationsPath)) {
         if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
             throw [System.IO.FileNotFoundException]::new("Required normalized dataset is missing: $required")
         }
@@ -40,12 +41,14 @@ function Publish-SsasHealthHealthReport {
 
     $canonicalSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/canonical-evidence.schema.json'
     $completenessSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/completeness.schema.json'
+    $ruleResultsSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/rule-results.schema.json'
     $triageSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/triage.schema.json'
     $findingsSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/findings.schema.json'
     $recommendationsSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/recommendations.schema.json'
     foreach ($check in @(
             @{ Path = $canonicalPath; Schema = $canonicalSchemaPath; Name = 'canonical evidence' },
             @{ Path = $completenessPath; Schema = $completenessSchemaPath; Name = 'completeness' },
+            @{ Path = $ruleResultsPath; Schema = $ruleResultsSchemaPath; Name = 'rule results' },
             @{ Path = $triagePath; Schema = $triageSchemaPath; Name = 'triage' },
             @{ Path = $findingsPath; Schema = $findingsSchemaPath; Name = 'findings' },
             @{ Path = $recommendationsPath; Schema = $recommendationsSchemaPath; Name = 'recommendations' }
@@ -62,8 +65,16 @@ function Publish-SsasHealthHealthReport {
     }
 
     $canonical = $verifiedCanonical.Canonical
-    $completeness = Read-SsasHealthJson -Path $completenessPath
-    $triage = Read-SsasHealthJson -Path $triagePath
+    $completeness = Read-SsasHealthVerifiedCompleteness `
+        -CompletenessPath $completenessPath `
+        -VerifiedCanonical $verifiedCanonical
+    $ruleResults = Read-SsasHealthVerifiedRuleResultSet `
+        -RuleResultsPath $ruleResultsPath `
+        -VerifiedCanonical $verifiedCanonical
+    $triage = Read-SsasHealthVerifiedTriage `
+        -TriagePath $triagePath `
+        -Completeness $completeness `
+        -RuleResults $ruleResults
     $findingDocument = Read-SsasHealthJson -Path $findingsPath
     $recommendationDocument = Read-SsasHealthJson -Path $recommendationsPath
     if ([string]$completeness.RunId -cne [string]$canonical.RunId -or
@@ -87,8 +98,33 @@ function Publish-SsasHealthHealthReport {
         throw [System.IO.InvalidDataException]::new('Every finding must have exactly one human-review recommendation.')
     }
     $findingById = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    $findingPairs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $failedRuleByPair = @{}
+    foreach ($result in @($ruleResults.Results | Where-Object { -not $_.Passed })) {
+        $pair = "$($result.ServerId.Length):$($result.ServerId)$($result.RuleId)"
+        $failedRuleByPair[$pair] = $result
+    }
+    $inventoryByServer = @{}
+    foreach ($server in @($verifiedCanonical.Inventory)) {
+        $inventoryByServer[[string]$server.ServerId] = $server
+    }
     foreach ($finding in @($findingDocument.Findings)) {
+        $serverId = [string]$finding.ServerId
+        $pair = "$($serverId.Length):$serverId$($finding.RuleId)"
+        $ruleResult = $failedRuleByPair[$pair]
+        if (-not $findingPairs.Add($pair) -or
+            -not $inventoryByServer.ContainsKey($serverId) -or
+            $null -eq $ruleResult -or
+            [string]$finding.InstanceId -cne [string]$inventoryByServer[$serverId].InstanceId -or
+            [string]$finding.Title -cne [string]$ruleResult.Title -or
+            [string]$finding.Severity -cne [string]$ruleResult.Severity -or
+            (Compare-Object -ReferenceObject @($finding.EvidenceIds) -DifferenceObject @($ruleResult.EvidenceIds))) {
+            throw [System.IO.InvalidDataException]::new("Finding does not match its verified server rule result: $pair")
+        }
         $findingById.Add([string]$finding.FindingId, $finding)
+    }
+    if ($findingPairs.Count -ne $failedRuleByPair.Count) {
+        throw [System.IO.InvalidDataException]::new('Findings do not include exactly one record for every failed server/rule association.')
     }
     $recommendationIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $recommendedFindingIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
@@ -98,6 +134,7 @@ function Publish-SsasHealthHealthReport {
             -not $recommendedFindingIds.Add([string]$recommendation.FindingId) -or
             -not $findingById.TryGetValue([string]$recommendation.FindingId, [ref]$finding) -or
             [string]$finding.ServerId -cne [string]$recommendation.ServerId -or
+            [string]$finding.InstanceId -cne [string]$recommendation.InstanceId -or
             [string]$finding.RuleId -cne [string]$recommendation.RuleId -or
             (Compare-Object -ReferenceObject @($finding.EvidenceIds) -DifferenceObject @($recommendation.EvidenceIds))) {
             throw [System.IO.InvalidDataException]::new("Recommendation does not match its finding: $($recommendation.RecommendationId)")
@@ -137,6 +174,7 @@ function Publish-SsasHealthHealthReport {
             [pscustomobject]@{
                 FindingId = $_.FindingId
                 ServerId = $_.ServerId
+                InstanceId = $_.InstanceId
                 RuleId = $_.RuleId
                 Title = ConvertTo-SsasHealthSafeComparisonCsvText -Value $_.Title
                 Description = ConvertTo-SsasHealthSafeComparisonCsvText -Value $_.Description
@@ -151,6 +189,7 @@ function Publish-SsasHealthHealthReport {
                 RecommendationId = $_.RecommendationId
                 FindingId = $_.FindingId
                 ServerId = $_.ServerId
+                InstanceId = $_.InstanceId
                 RuleId = $_.RuleId
                 Priority = $_.Priority
                 Text = ConvertTo-SsasHealthSafeComparisonCsvText -Value $_.Text
@@ -168,14 +207,14 @@ function Publish-SsasHealthHealthReport {
     }
     $findingRows = foreach ($finding in $findings) {
         $cells = @(
-            $finding.ServerId, $finding.Title, $finding.Description, $finding.Severity,
+            $finding.ServerId, $finding.InstanceId, $finding.Title, $finding.Description, $finding.Severity,
             $finding.Confidence, $finding.Status, ($finding.EvidenceIds -join ', ')
         ) | ForEach-Object { [System.Net.WebUtility]::HtmlEncode([string]$_) }
         "<tr><td>$($cells -join '</td><td>')</td></tr>"
     }
     $recommendationRows = foreach ($recommendation in $recommendations) {
         $cells = @(
-            $recommendation.ServerId, $recommendation.RuleId, $recommendation.Priority,
+            $recommendation.ServerId, $recommendation.InstanceId, $recommendation.RuleId, $recommendation.Priority,
             $recommendation.Text, $recommendation.ReviewStatus, ($recommendation.EvidenceIds -join ', ')
         ) | ForEach-Object { [System.Net.WebUtility]::HtmlEncode([string]$_) }
         "<tr><td>$($cells -join '</td><td>')</td></tr>"
@@ -189,8 +228,8 @@ function Publish-SsasHealthHealthReport {
 <p>Evidence completeness: $([System.Net.WebUtility]::HtmlEncode([string]$completeness.Status)); evidence items: $(@($canonical.Evidence).Count)</p>
 <div class="notice">Candidate triage and advisory recommendations require qualified human review. Recommendations are non-executable and do not certify optimal configuration.</div>
 <h2>Server summary</h2><table><thead><tr><th>Server</th><th>Instance</th><th>Status</th><th>Score</th><th>Confidence</th></tr></thead><tbody>$($rows -join "`n")</tbody></table>
-<h2>Findings ($($findings.Count))</h2><table><thead><tr><th>Server</th><th>Finding</th><th>Description</th><th>Severity</th><th>Confidence</th><th>Status</th><th>Evidence IDs</th></tr></thead><tbody>$($findingRows -join "`n")</tbody></table>
-<h2>Recommendations ($($recommendations.Count))</h2><table><thead><tr><th>Server</th><th>Rule</th><th>Priority</th><th>Advisory text</th><th>Review status</th><th>Evidence IDs</th></tr></thead><tbody>$($recommendationRows -join "`n")</tbody></table>
+<h2>Findings ($($findings.Count))</h2><table><thead><tr><th>Server</th><th>Instance</th><th>Finding</th><th>Description</th><th>Severity</th><th>Confidence</th><th>Status</th><th>Evidence IDs</th></tr></thead><tbody>$($findingRows -join "`n")</tbody></table>
+<h2>Recommendations ($($recommendations.Count))</h2><table><thead><tr><th>Server</th><th>Instance</th><th>Rule</th><th>Priority</th><th>Advisory text</th><th>Review status</th><th>Evidence IDs</th></tr></thead><tbody>$($recommendationRows -join "`n")</tbody></table>
 </body></html>
 "@
     [System.IO.File]::WriteAllText((Join-Path $reportsRoot 'assessment-review.html'), $html, [System.Text.UTF8Encoding]::new($false))

@@ -42,4 +42,34 @@ Describe 'Canonical entity identity contract' {
         Test-Json -Json ($entity | ConvertTo-Json -Compress) -Schema $script:entitySchema -ErrorAction SilentlyContinue |
             Should -BeFalse
     }
+
+    It 'enforces strict typed model inventory records' {
+        $schemaPath = Join-Path $PSScriptRoot '../../schemas/canonical/model-inventory.schema.json'
+        $inventory = @{
+            SchemaVersion = '1.0.0'
+            RunId = 'run-synthetic-001'
+            Models = @(@{
+                ModelId = 'model-synthetic-001'
+                ServerId = 'server-synthetic-001'
+                ModelName = $null
+                CompatibilityLevel = 1600
+                ModelMode = '1'
+                EvidenceIds = @('ev-synthetic-001')
+            })
+            Tables = @()
+            Measures = @()
+            Partitions = @()
+            Relationships = @()
+        }
+        Test-Json -Json ($inventory | ConvertTo-Json -Depth 20 -Compress) -SchemaFile $schemaPath |
+            Should -BeTrue
+
+        $inventory.Models[0].CompatibilityLevel = '1600'
+        Test-Json -Json ($inventory | ConvertTo-Json -Depth 20 -Compress) -SchemaFile $schemaPath -ErrorAction SilentlyContinue |
+            Should -BeFalse
+        $inventory.Models[0].CompatibilityLevel = 1600
+        $inventory.Models[0].Unexpected = 'not-allowed'
+        Test-Json -Json ($inventory | ConvertTo-Json -Depth 20 -Compress) -SchemaFile $schemaPath -ErrorAction SilentlyContinue |
+            Should -BeFalse
+    }
 }

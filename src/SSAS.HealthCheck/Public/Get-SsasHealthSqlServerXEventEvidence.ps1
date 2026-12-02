@@ -42,6 +42,7 @@ function Get-SsasHealthSqlServerXEventEvidence {
         [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
     )
 
+    $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if ([string]$SqlServerInstance -match '[\r\n]') {
         throw [System.ArgumentException]::new('SqlServerInstance cannot contain line breaks.')
     }

@@ -3,24 +3,43 @@
   "$id": "https://ssas-healthcheck.invalid/schemas/canonical/completeness.schema.json",
   "title": "EvidenceCompleteness",
   "type": "object",
-  "required": ["CompletenessSchemaVersion", "RunId", "Status", "ManifestVerified", "Servers"],
+  "required": ["CompletenessSchemaVersion", "RunId", "Status", "ManifestVerified", "VerifiedArtifactCount", "Servers"],
   "properties": {
-    "CompletenessSchemaVersion": { "const": "1.0.0" },
+    "CompletenessSchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string" },
     "Status": { "enum": ["Complete", "Incomplete"] },
     "ManifestVerified": { "type": "boolean" },
+    "VerifiedArtifactCount": { "type": "integer", "minimum": 0 },
     "Servers": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["ServerId", "Status", "MissingKinds", "EvidenceIds"],
+        "required": ["ServerId", "InstanceId", "Platform", "Status", "ArtifactCount", "ExcludedKinds", "PresentKinds", "MissingKinds", "Capabilities", "EvidenceIds"],
         "properties": {
-          "ServerId": { "type": "string" },
+          "ServerId": { "type": "string", "pattern": ".*\\S.*" },
+          "InstanceId": { "type": "string", "pattern": ".*\\S.*" },
+          "Platform": { "type": "string", "minLength": 1 },
           "Status": { "enum": ["Complete", "Incomplete"] },
+          "ArtifactCount": { "type": "integer", "minimum": 0 },
           "MissingKinds": { "type": "array", "items": { "type": "string" } },
           "ExcludedKinds": { "type": "array", "items": { "type": "string" } },
-          "EvidenceIds": { "type": "array", "items": { "type": "string" } }
-        }
+          "PresentKinds": { "type": "array", "items": { "type": "string" } },
+          "Capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["Id", "Status", "EvidenceIds"],
+              "properties": {
+                "Id": { "type": "string", "minLength": 1 },
+                "Status": { "enum": ["Complete", "Incomplete"] },
+                "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+              },
+              "additionalProperties": false
+            }
+          },
+          "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+        },
+        "additionalProperties": false
       }
     }
   }
