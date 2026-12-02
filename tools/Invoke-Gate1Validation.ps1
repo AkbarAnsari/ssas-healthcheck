@@ -90,7 +90,7 @@ function Get-SsasHealthSemanticSnapshotHash {
 $repositoryRoot = Get-SsasHealthRepositoryRoot
 $startedAtUtc = [DateTime]::UtcNow
 $commitSha = (& git -C $repositoryRoot rev-parse HEAD).Trim()
-$treeSha = (& git -C $repositoryRoot rev-parse HEAD^{tree}).Trim()
+$treeSha = (& git -C $repositoryRoot rev-parse 'HEAD^{tree}').Trim()
 if ($ExpectedCommitSha -and $commitSha -cne $ExpectedCommitSha) {
     throw "Committed candidate mismatch. Expected '$ExpectedCommitSha' but found '$commitSha'."
 }
