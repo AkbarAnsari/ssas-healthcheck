@@ -126,7 +126,16 @@ $treeSha = (& git -C $repositoryRoot rev-parse 'HEAD^{tree}').Trim()
 if ($ExpectedCommitSha -and $commitSha -cne $ExpectedCommitSha) {
     throw "Committed candidate mismatch. Expected '$ExpectedCommitSha' but found '$commitSha'."
 }
-$branch = (& git -C $repositoryRoot branch --show-current).Trim()
+$branchText = [string](& git -C $repositoryRoot branch --show-current)
+$branch = if (-not [string]::IsNullOrWhiteSpace($branchText)) {
+    $branchText.Trim()
+}
+elseif (-not [string]::IsNullOrWhiteSpace($env:GITHUB_HEAD_REF)) {
+    $env:GITHUB_HEAD_REF
+}
+else {
+    "detached-$($commitSha.Substring(0, 12))"
+}
 $outputFullPath = [System.IO.Path]::GetFullPath($OutputRoot)
 $null = New-Item -ItemType Directory -Path $outputFullPath -Force -ErrorAction Stop
 $checks = [System.Collections.Generic.List[object]]::new()
