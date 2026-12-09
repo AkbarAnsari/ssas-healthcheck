@@ -7,6 +7,7 @@
   "properties": {
     "ManifestVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
+    "SourceIdentity": { "type": "string", "pattern": "^src-[0-9a-f]{20}$" },
     "ManifestCreatedAtUtc": { "type": "string", "format": "date-time" },
     "ArtifactCount": { "type": "integer", "minimum": 0 },
     "PrivacyPolicyVersion": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },

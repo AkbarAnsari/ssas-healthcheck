@@ -32,6 +32,12 @@ $extensions = @('.ps1', '.psm1', '.psd1', '.json', '.jsonl', '.yaml', '.yml', '.
 $scanned = 0
 $findings = [System.Collections.Generic.List[string]]::new()
 foreach ($path in $FilePath) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        if ($path -and $PSBoundParameters.ContainsKey('FilePath')) {
+            throw "Sensitive-data scan input is missing: $path"
+        }
+        continue
+    }
     $file = Get-Item -LiteralPath $path -ErrorAction Stop
     if ($file -isnot [System.IO.FileInfo] -or $file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw 'Sensitive-data scan encountered a non-file or reparse point.'

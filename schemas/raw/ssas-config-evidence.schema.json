@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/ssas-config-evidence.schema.json",
+  "title": "SSAS configuration and log summary",
+  "type": "object",
+  "required": [
+    "CollectorName",
+    "CollectorVersion",
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "Status",
+    "StatusReasonCode",
+    "CollectedAtUtc",
+    "Directories",
+    "Configuration",
+    "Log"
+  ],
+  "properties": {
+    "CollectorName": { "const": "Get-SsasHealthSSASConfigEvidence" },
+    "CollectorVersion": { "type": "string", "minLength": 1 },
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "minLength": 1 },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable"] },
+    "StatusReasonCode": {
+      "type": ["string", "null"],
+      "enum": ["PropertiesUnavailable", "RemoteReadFailed", null]
+    },
+    "CollectedAtUtc": { "type": "string", "format": "date-time" },
+    "Directories": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["Role", "Alias"],
+        "properties": {
+          "Role": { "enum": ["Data", "Configuration", "Log"] },
+          "Alias": { "enum": ["dir-0001", "dir-0002", "dir-0003"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Configuration": {
+      "type": "object",
+      "required": ["Status", "ErrorCode", "Settings", "IgnoredSettingCount"],
+      "properties": {
+        "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable"] },
+        "ErrorCode": {
+          "type": ["string", "null"],
+          "enum": [
+            "InvalidConfigurationXml",
+            "UnsupportedAllowlistedSetting",
+            "PropertiesUnavailable",
+            "InvalidTargetPath",
+            "UnsafeInputFile",
+            "InputFileTooLarge",
+            "AccessDenied",
+            "FileReadFailed",
+            "RemoteReadFailed",
+            null
+          ]
+        },
+        "Settings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["Category", "Name", "Value", "Unit"],
+            "properties": {
+              "Category": { "enum": ["Memory", "Threads", "Timeouts", "Log"] },
+              "Name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*$" },
+              "Value": { "type": "integer", "minimum": -1, "maximum": 2147483647 },
+              "Unit": { "const": "EngineDefined" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "IgnoredSettingCount": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "Log": {
+      "type": "object",
+      "required": ["Status", "ErrorCode", "Summary"],
+      "properties": {
+        "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable"] },
+        "ErrorCode": {
+          "type": ["string", "null"],
+          "enum": [
+            "PropertiesUnavailable",
+            "InvalidTargetPath",
+            "UnsafeInputFile",
+            "InputFileTooLarge",
+            "AccessDenied",
+            "FileReadFailed",
+            "RemoteReadFailed",
+            null
+          ]
+        },
+        "Summary": {
+          "type": "object",
+          "required": [
+            "LineCount",
+            "ErrorCount",
+            "WarningCount",
+            "TimestampedLineCount",
+            "FirstTimestampUtc",
+            "LastTimestampUtc",
+            "TimestampNormalization"
+          ],
+          "properties": {
+            "LineCount": { "type": "integer", "minimum": 0 },
+            "ErrorCount": { "type": "integer", "minimum": 0 },
+            "WarningCount": { "type": "integer", "minimum": 0 },
+            "TimestampedLineCount": { "type": "integer", "minimum": 0 },
+            "FirstTimestampUtc": { "type": ["string", "null"], "format": "date-time" },
+            "LastTimestampUtc": { "type": ["string", "null"], "format": "date-time" },
+            "TimestampNormalization": {
+              "enum": ["ExplicitOffset", "HostTimeZone", "SuppliedTimeZone", "Partial", "Unknown"]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

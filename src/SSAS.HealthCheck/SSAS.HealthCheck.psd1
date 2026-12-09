@@ -5,7 +5,8 @@
     GUID              = 'a54d8eaf-a762-43a6-8886-7d88e0b34e7d'
     Author            = 'SSAS Health Check contributors'
     Description       = 'Read-only SSAS estate evidence packaging, validation, normalization, triage, and reporting.'
-    PowerShellVersion = '7.2'
+    PowerShellVersion = '7.4'
+    CompatiblePSEditions = @('Core')
     FunctionsToExport = @(
         'Import-SsasHealthOfflineEvidence',
         'Import-SsasHealthOfflineEvidenceArchive',
@@ -21,13 +22,32 @@
         'Invoke-SsasHealthDirectBaseline',
         'Invoke-SsasHealthEstateBaseline',
         'Get-SsasHealthSSASDmvEvidence',
+        'Get-SsasHealthSSASDmvSnapshotEvidence',
+        'Get-SsasHealthSSASConfigEvidence',
         'Get-SsasHealthWindowsHostEvidence',
         'Get-SsasHealthWindowsPerfCounterEvidence',
         'Get-SsasHealthWindowsDeepDivePerfMonEvidence',
         'Get-SsasHealthSSASXEventEvidence',
         'Get-SsasHealthSqlServerXEventEvidence',
+        'Invoke-SsasHealthDeepDive',
         'Get-SsasHealthSqlAgentEvidence',
-        'Get-SsasHealthAzureVMEvidence'
+        'Get-SsasHealthAzureVMEvidence',
+        'Get-SsasHealthExecutionStatus'
+        'Get-SsasHealthJob'
+        'Invoke-SsasHealthWorkflow',
+        'New-SsasHealthJob',
+        'Get-SsasHealthJobStatus',
+        'Get-SsasHealthJobHistory',
+        'Start-SsasHealthJob',
+        'Stop-SsasHealthJob',
+        'Resume-SsasHealthJob'
+        'Get-SsasHealthPlatformCapability'
+        'Test-SsasHealthPlatformPreflight'
+        'Export-SsasHealthOfflineEvidence'
+        'Test-SsasHealthEvidenceEquivalence'
+        'Invoke-SsasHealthDiagnosticCorrelation'
+        'Get-SsasHealthJobVisibility'
+        'Publish-SsasHealthExecutiveSummary'
     )
     CmdletsToExport   = @()
     VariablesToExport = @()

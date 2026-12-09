@@ -3,6 +3,7 @@ $privateFunctions = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Private
 foreach ($functionFile in $privateFunctions) {
     . $functionFile.FullName
 }
+Test-SsasHealthSchemaEnforcement
 
 $publicFunctions = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Public') -Filter '*.ps1' -File | Sort-Object Name
 foreach ($functionFile in $publicFunctions) {
@@ -24,11 +25,30 @@ Export-ModuleMember -Function @(
     'Invoke-SsasHealthDirectBaseline',
     'Invoke-SsasHealthEstateBaseline',
     'Get-SsasHealthSSASDmvEvidence',
+    'Get-SsasHealthSSASDmvSnapshotEvidence',
+    'Get-SsasHealthSSASConfigEvidence',
     'Get-SsasHealthWindowsHostEvidence',
     'Get-SsasHealthWindowsPerfCounterEvidence',
     'Get-SsasHealthWindowsDeepDivePerfMonEvidence',
     'Get-SsasHealthSSASXEventEvidence',
     'Get-SsasHealthSqlServerXEventEvidence',
+    'Invoke-SsasHealthDeepDive',
     'Get-SsasHealthSqlAgentEvidence',
-    'Get-SsasHealthAzureVMEvidence'
+    'Get-SsasHealthAzureVMEvidence',
+    'Get-SsasHealthExecutionStatus',
+    'Get-SsasHealthJob',
+    'Invoke-SsasHealthWorkflow',
+    'New-SsasHealthJob',
+    'Get-SsasHealthJobStatus',
+    'Get-SsasHealthJobHistory',
+    'Start-SsasHealthJob',
+    'Stop-SsasHealthJob',
+    'Resume-SsasHealthJob',
+    'Get-SsasHealthPlatformCapability',
+    'Test-SsasHealthPlatformPreflight',
+    'Export-SsasHealthOfflineEvidence',
+    'Test-SsasHealthEvidenceEquivalence',
+    'Invoke-SsasHealthDiagnosticCorrelation',
+    'Get-SsasHealthJobVisibility',
+    'Publish-SsasHealthExecutiveSummary'
 )

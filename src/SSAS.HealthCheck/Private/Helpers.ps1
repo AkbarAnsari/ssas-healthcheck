@@ -103,7 +103,7 @@ function Get-SsasHealthArtifactKind {
     )
 
     $normalized = $RelativePath.ToLowerInvariant()
-    foreach ($segment in @('ssas/dmv', 'ssas/model', 'host', 'jobs', 'perf', 'azure', 'xevents', 'deepdive', 'notes')) {
+    foreach ($segment in @('ssas/dmv', 'ssas/config', 'ssas/model', 'host', 'jobs', 'perf', 'azure', 'xevents', 'deepdive', 'notes')) {
         if ($normalized.StartsWith($segment + '/') -or $normalized.Contains('/' + $segment + '/')) {
             return $segment
         }
@@ -131,10 +131,14 @@ function Get-SsasHealthExplicitEvidenceTimestamp {
         TimestampSourceField = $null
     }
     $normalizedPath = $RelativePath.Replace('\', '/')
+    $isDmvSnapshot = $normalizedPath -match '(?i)/deepdive/dmv-snapshots-[0-9a-f]{32}\.json$'
     $timestampField = if ($normalizedPath -match '(?i)/collection-status\.json$') {
         'EndedAtUtc'
     }
-    elseif ($normalizedPath -match '(?i)/(host-config|storage-config|collector-status)\.json$') {
+    elseif ($isDmvSnapshot) {
+        'EndedAtUtc'
+    }
+    elseif ($normalizedPath -match '(?i)/(host-config|storage-config|collector-status|config-summary)\.json$') {
         'CollectedAtUtc'
     }
     elseif ($normalizedPath -match '(?i)/(performance-counters|sql-agent)\.json$') {
@@ -145,7 +149,8 @@ function Get-SsasHealthExplicitEvidenceTimestamp {
     }
 
     $item = Get-Item -LiteralPath $Path -ErrorAction Stop
-    if ($item.Length -gt 1MB) {
+    $timestampInspectionLimit = if ($isDmvSnapshot) { 8MB } else { 1MB }
+    if ($item.Length -gt $timestampInspectionLimit) {
         $result.TimestampStatus = 'Uninspected'
         return $result
     }
@@ -302,9 +307,14 @@ function Get-SsasHealthRawEvidenceSchemaPath {
         '(?i)^runs/[^/]+/[^/]+/perf/deep-dive/deep-dive-perfmon-[0-9a-f]{32}\.json$' { 'windows-deep-dive-perfmon.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/azure/vm-inventory\.json$' { 'azure-vm-evidence.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/azure/monitor-metrics\.json$' { 'azure-monitor-metrics.schema.json'; break }
+        '(?i)^runs/[^/]+/[^/]+/azure/disks\.json$' { 'azure-disks.schema.json'; break }
+        '(?i)^runs/[^/]+/[^/]+/azure/network\.json$' { 'azure-network.schema.json'; break }
+        '(?i)^runs/[^/]+/[^/]+/azure/extensions\.json$' { 'azure-extensions.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/jobs/sql-agent\.json$' { 'sql-agent-evidence.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/xevents/(ssas|sqlserver)-xevents\.json$' { 'xevent-evidence.schema.json'; break }
+        '(?i)^runs/[^/]+/[^/]+/deepdive/dmv-snapshots-[0-9a-f]{32}\.json$' { 'ssas-dmv-snapshots.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/ssas/dmv/collector-status\.json$' { 'ssas-dmv-collector-status.schema.json'; break }
+        '(?i)^runs/[^/]+/[^/]+/ssas/config/config-summary\.json$' { 'ssas-config-evidence.schema.json'; break }
         '(?i)^runs/[^/]+/[^/]+/collection-status\.json$' { 'direct-run-status.schema.json'; break }
         default { $null }
     }
@@ -346,12 +356,20 @@ function Read-SsasHealthInventory {
         $serverId = [string]$server.ServerId
         if ($serverId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or
             [string]::IsNullOrWhiteSpace([string]$server.InstanceId) -or
-            [string]$server.Platform -notin @('OnPremises', 'AzureVM')) {
-            throw [System.IO.InvalidDataException]::new('Inventory requires a safe ServerId, non-empty InstanceId, and Platform OnPremises or AzureVM.')
+            [string]$server.Platform -notin @('OnPremises', 'AzureVM', 'AzureAnalysisServices')) {
+            throw [System.IO.InvalidDataException]::new('Inventory requires a safe ServerId, non-empty InstanceId, and Platform OnPremises or AzureVM, or AzureAnalysisServices.')
         }
-        $server.Platform = if ([string]$server.Platform -ieq 'AzureVM') { 'AzureVM' } else { 'OnPremises' }
+        $server.Platform = switch ([string]$server.Platform) {
+            { $_ -ieq 'AzureVM' } { 'AzureVM'; break }
+            { $_ -ieq 'AzureAnalysisServices' } { 'AzureAnalysisServices'; break }
+            default { 'OnPremises' }
+        }
         if (-not $seenServerIds.Add($serverId)) {
             throw [System.IO.InvalidDataException]::new("Duplicate ServerId value: $serverId")
+        }
+        $timeZoneProperty = $server.PSObject.Properties['SqlAgentTimeZoneId']
+        if ($timeZoneProperty -and -not [string]::IsNullOrWhiteSpace([string]$timeZoneProperty.Value)) {
+            $null = Resolve-SsasHealthTimeZoneInfo -TimeZoneId ([string]$timeZoneProperty.Value)
         }
     }
 
@@ -440,20 +458,32 @@ function Assert-SsasHealthPerfCounterCatalog {
         [System.Collections.IDictionary] $Catalog
     )
 
-    if ($Catalog.QueryLibraryVersion -ne '1.0.0' -or
+    if ($Catalog.QueryLibraryVersion -ne '1.1.0' -or
         $Catalog.Provider -ne 'WindowsPerformanceCounter' -or
         $Catalog.SamplingMode -ne 'OneSecondDelta') {
         throw [System.IO.InvalidDataException]::new('Unsupported Windows performance counter catalog contract.')
     }
 
     $allowedCounters = @{
-        'processor-total' = @{ Path = '\Processor(_Total)\% Processor Time'; Unit = 'Percent' }
-        'memory-available-mb' = @{ Path = '\Memory\Available MBytes'; Unit = 'Megabytes' }
-        'memory-pages-per-second' = @{ Path = '\Memory\Pages/sec'; Unit = 'PagesPerSecond' }
-        'system-processor-queue' = @{ Path = '\System\Processor Queue Length'; Unit = 'Count' }
-        'physical-disk-read-latency' = @{ Path = '\PhysicalDisk(_Total)\Avg. Disk sec/Read'; Unit = 'Seconds' }
-        'physical-disk-write-latency' = @{ Path = '\PhysicalDisk(_Total)\Avg. Disk sec/Write'; Unit = 'Seconds' }
-        'physical-disk-queue' = @{ Path = '\PhysicalDisk(_Total)\Current Disk Queue Length'; Unit = 'Count' }
+        'processor-total' = @{ Path = '\Processor(_Total)\% Processor Time'; Unit = 'Percent'; Group = 'Windows' }
+        'memory-available-mb' = @{ Path = '\Memory\Available MBytes'; Unit = 'Megabytes'; Group = 'Windows' }
+        'memory-pages-per-second' = @{ Path = '\Memory\Pages/sec'; Unit = 'PagesPerSecond'; Group = 'Windows' }
+        'system-processor-queue' = @{ Path = '\System\Processor Queue Length'; Unit = 'Count'; Group = 'Windows' }
+        'physical-disk-read-latency' = @{ Path = '\PhysicalDisk(_Total)\Avg. Disk sec/Read'; Unit = 'Seconds'; Group = 'Windows' }
+        'physical-disk-write-latency' = @{ Path = '\PhysicalDisk(_Total)\Avg. Disk sec/Write'; Unit = 'Seconds'; Group = 'Windows' }
+        'physical-disk-queue' = @{ Path = '\PhysicalDisk(_Total)\Current Disk Queue Length'; Unit = 'Count'; Group = 'Windows' }
+        'ssas-current-lock-waits' = @{ Path = '\MSOLAP$*:Locks\Current lock waits'; Unit = 'Count'; Group = 'Locks' }
+        'ssas-lock-waits-per-second' = @{ Path = '\MSOLAP$*:Locks\Lock waits/sec'; Unit = 'EventsPerSecond'; Group = 'Locks' }
+        'ssas-memory-usage-kb' = @{ Path = '\MSOLAP$*:Memory\Memory Usage KB'; Unit = 'Kilobytes'; Group = 'Memory' }
+        'ssas-quota-blocked' = @{ Path = '\MSOLAP$*:Memory\Quota Blocked'; Unit = 'Count'; Group = 'Memory' }
+        'ssas-rows-read-per-second' = @{ Path = '\MSOLAP$*:Processing\Rows read/sec'; Unit = 'RowsPerSecond'; Group = 'Processing' }
+        'ssas-current-processing-partitions' = @{ Path = '\MSOLAP$*:Processing Aggregations\Current partitions'; Unit = 'Count'; Group = 'Processing' }
+        'ssas-current-measure-group-queries' = @{ Path = '\MSOLAP$*:Storage Engine Query\Current measure group queries'; Unit = 'Count'; Group = 'Storage Engine Query' }
+        'ssas-queries-answered-per-second' = @{ Path = '\MSOLAP$*:Storage Engine Query\Queries answered/sec'; Unit = 'QueriesPerSecond'; Group = 'Storage Engine Query' }
+        'ssas-query-pool-busy-threads' = @{ Path = '\MSOLAP$*:Threads\Query pool busy threads'; Unit = 'Count'; Group = 'Threads' }
+        'ssas-query-pool-job-queue-length' = @{ Path = '\MSOLAP$*:Threads\Query pool job queue length'; Unit = 'Count'; Group = 'Threads' }
+        'ssas-system-errors-per-second' = @{ Path = '\MSOLAP$*:Reliability\System errors/sec'; Unit = 'EventsPerSecond'; Group = 'Reliability' }
+        'ssas-current-panic-mode' = @{ Path = '\MSOLAP$*:Reliability\Current panic mode'; Unit = 'Count'; Group = 'Reliability' }
     }
     $seenCounters = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($counter in @($Catalog.Counters)) {
@@ -461,6 +491,7 @@ function Assert-SsasHealthPerfCounterCatalog {
         if (-not $allowedCounters.ContainsKey($counterId) -or
             [string]$counter.CounterPath -cne $allowedCounters[$counterId].Path -or
             [string]$counter.Unit -cne $allowedCounters[$counterId].Unit -or
+            [string]$counter.CounterGroup -cne $allowedCounters[$counterId].Group -or
             -not $seenCounters.Add($counterId)) {
             throw [System.IO.InvalidDataException]::new('Performance counter catalog contains an unsupported or duplicate counter.')
         }
@@ -478,17 +509,21 @@ function Assert-SsasHealthSqlAgentQueryCatalog {
         [System.Collections.IDictionary] $Catalog
     )
 
-    if ($Catalog.QueryLibraryVersion -ne '1.0.0') {
+    if ($Catalog.QueryLibraryVersion -ne '1.1.0') {
         throw [System.IO.InvalidDataException]::new('Unsupported SQL Agent query library contract.')
     }
 
     $expectedQueries = @{
         jobs = $true
+        steps = $false
         schedules = $false
         'latest-history' = $false
+        history = $false
     }
+    $expectedOrder = @('jobs', 'steps', 'schedules', 'latest-history', 'history')
     $seenQueries = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in @($Catalog.Queries)) {
+    $entries = @($Catalog.Queries)
+    foreach ($entry in $entries) {
         $queryId = [string]$entry.QueryId
         if (-not $expectedQueries.ContainsKey($queryId) -or
             -not $seenQueries.Add($queryId) -or
@@ -499,5 +534,69 @@ function Assert-SsasHealthSqlAgentQueryCatalog {
     }
     if ($seenQueries.Count -ne $expectedQueries.Count) {
         throw [System.IO.InvalidDataException]::new('SQL Agent catalog must contain the complete reviewed query allowlist.')
+    }
+    if ([string]::Join(',', @($entries | ForEach-Object { [string]$_.QueryId })) -cne [string]::Join(',', $expectedOrder)) {
+        throw [System.IO.InvalidDataException]::new('SQL Agent catalog query order does not match the reviewed dependency order.')
+    }
+}
+
+function Resolve-SsasHealthSqlAgentHistoryWindow {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [string] $StartDate,
+        [AllowNull()]
+        [string] $EndDate,
+        [ValidateRange(1, 10000)]
+        [int] $MaximumRows = 5000
+    )
+
+    $hasStartDate = -not [string]::IsNullOrWhiteSpace($StartDate)
+    $hasEndDate = -not [string]::IsNullOrWhiteSpace($EndDate)
+    if ($hasStartDate -ne $hasEndDate) {
+        throw [System.ArgumentException]::new('SQL Agent history start and end dates must be supplied together.')
+    }
+
+    if (-not $hasStartDate) {
+        return [pscustomobject]@{
+            DatePredicate = 'h.run_date BETWEEN CONVERT(int, CONVERT(char(8), DATEADD(day, -29, GETDATE()), 112)) AND CONVERT(int, CONVERT(char(8), GETDATE(), 112))'
+            MaximumRows = $MaximumRows
+            Metadata = [ordered]@{
+                Mode = 'Rolling'
+                RollingDays = 30
+                StartDate = $null
+                EndDate = $null
+                TimeBasis = 'SqlServerLocalDate'
+                MaximumRows = $MaximumRows
+                Truncated = $false
+            }
+        }
+    }
+
+    try {
+        $start = [DateTime]::ParseExact($StartDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+        $end = [DateTime]::ParseExact($EndDate, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    catch {
+        throw [System.ArgumentException]::new('SQL Agent history dates must be valid yyyy-MM-dd SQL Server-local dates.')
+    }
+    if ($start.Date -gt $end.Date) {
+        throw [System.ArgumentException]::new('SQL Agent history start date must not be later than its end date.')
+    }
+
+    $startDateSql = [int]$start.ToString('yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture)
+    $endDateSql = [int]$end.ToString('yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture)
+    [pscustomobject]@{
+        DatePredicate = "h.run_date BETWEEN $startDateSql AND $endDateSql"
+        MaximumRows = $MaximumRows
+        Metadata = [ordered]@{
+            Mode = 'Explicit'
+            RollingDays = $null
+            StartDate = $start.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+            EndDate = $end.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+            TimeBasis = 'SqlServerLocalDate'
+            MaximumRows = $MaximumRows
+            Truncated = $false
+        }
     }
 }

@@ -18,7 +18,7 @@ function Invoke-SsasHealthDirectCollectorSet {
         [Parameter(Mandatory)]
         [string] $InstanceId,
         [Parameter(Mandatory)]
-        [ValidateSet('OnPremises', 'AzureVM')]
+        [ValidateSet('OnPremises', 'AzureVM', 'AzureAnalysisServices')]
         [string] $Platform,
         [Parameter(Mandatory)]
         [string] $RunId,
@@ -28,6 +28,13 @@ function Invoke-SsasHealthDirectCollectorSet {
         [System.Management.Automation.PSCredential] $WindowsCredential,
         [string] $SqlAgentServer,
         [System.Management.Automation.PSCredential] $SqlAgentCredential,
+        [string] $SqlAgentTimeZoneId,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryStartDate,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryEndDate,
+        [ValidateRange(1, 10000)]
+        [int] $SqlAgentHistoryMaximumRows = 5000,
         [switch] $ApproveDeepDivePerfMon,
         [int] $DeepDiveDurationSeconds = 30,
         [int] $DeepDiveSampleIntervalSeconds = 1,
@@ -41,11 +48,42 @@ function Invoke-SsasHealthDirectCollectorSet {
         [System.Security.SecureString] $AzureAccessToken,
         [DateTimeOffset] $AzureMetricsStartUtc = [DateTimeOffset]::UtcNow.AddHours(-1),
         [DateTimeOffset] $AzureMetricsEndUtc = [DateTimeOffset]::UtcNow,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [object] $TrackingScope
     )
 
     $collectorResults = [System.Collections.Generic.List[object]]::new()
     $startedAtUtc = [DateTime]::UtcNow.ToString('o')
+    # Collectors open their own nodes under this action; unfinished ones are closed by the owning workflow on failure.
+    $collectAction = Enter-SsasHealthExecutionOperation -TrackingScope $TrackingScope -NodeType Action `
+        -OperationCode 'Collect.Evidence' -Name 'Collect evidence'
+    $scope = if ($collectAction) { @{ TrackingScope = $collectAction } } else { @{} }
+    if ($Platform -ceq 'AzureAnalysisServices') {
+        foreach ($entry in @(
+            @{ Name = 'SSASDmv'; Code = 'Collect.SsasDmv'; Status = 'NotVerified'; Reason = 'LivePlatformValidationRequired' }
+            @{ Name = 'SSASConfig'; Code = 'Collect.SsasConfig'; Status = 'NotApplicable'; Reason = 'PlatformDoesNotExposeCapability' }
+            @{ Name = 'WindowsHost'; Code = 'Collect.WindowsHost'; Status = 'NotApplicable'; Reason = 'PlatformDoesNotExposeCapability' }
+            @{ Name = 'PerfMon'; Code = 'Collect.WindowsPerf'; Status = 'NotApplicable'; Reason = 'PlatformDoesNotExposeCapability' }
+            @{ Name = 'SQLAgent'; Code = 'Collect.SqlAgent'; Status = 'NotApplicable'; Reason = 'PlatformDoesNotExposeCapability' }
+            @{ Name = 'AzureEvidence'; Code = 'Collect.AzureAas'; Status = 'NotVerified'; Reason = 'LivePlatformValidationRequired' }
+        )) {
+            Register-SsasHealthExecutionSkippedOperation -TrackingScope $collectAction -OperationCode $entry.Code `
+                -Name $entry.Name -Status $(if ($entry.Status -eq 'NotApplicable') { 'NotApplicable' } else { 'Skipped' }) `
+                -StatusReasonCode $entry.Reason
+            $collectorResults.Add([pscustomobject]@{ Collector = $entry.Name; Status = $entry.Status; ErrorCode = $null })
+        }
+        $endedAtUtc = [DateTime]::UtcNow.ToString('o')
+        Write-SsasHealthJson -InputObject ([ordered]@{
+            SchemaVersion = '1.0.0'; RunId = $RunId; ServerId = $ServerId; InstanceId = $InstanceId
+            CollectionMode = 'Direct'; StartedAtUtc = $startedAtUtc; EndedAtUtc = $endedAtUtc
+            Status = 'Partial'; Collectors = @($collectorResults.ToArray())
+        }) -Path (Join-Path $OutputRoot "runs/$RunId/$ServerId/collection-status.json")
+        Complete-SsasHealthExecutionOperation -Operation $collectAction -Status Partial
+        return [pscustomobject]@{
+            Status = 'Partial'; RunId = $RunId; ServerId = $ServerId; InstanceId = $InstanceId
+            StartedAtUtc = $startedAtUtc; EndedAtUtc = $endedAtUtc; Collectors = @($collectorResults.ToArray())
+        }
+    }
 
     try {
         $parameters = @{
@@ -60,7 +98,7 @@ function Invoke-SsasHealthDirectCollectorSet {
         if ($null -ne $SSASCredential) {
             $parameters.Credential = $SSASCredential
         }
-        $result = Get-SsasHealthSSASDmvEvidence @parameters
+        $result = Get-SsasHealthSSASDmvEvidence @parameters @scope
         $collectorResults.Add([pscustomobject]@{
                 Collector = 'SSASDmv'
                 Status = [string]$result.Status
@@ -70,6 +108,38 @@ function Invoke-SsasHealthDirectCollectorSet {
     catch {
         $collectorResults.Add([pscustomobject]@{
                 Collector = 'SSASDmv'
+                Status = 'Failed'
+                ErrorCode = $_.Exception.GetType().FullName
+            })
+    }
+
+    try {
+        $parameters = @{
+            Server = $Server
+            ComputerName = $ComputerName
+            ServerId = $ServerId
+            InstanceId = $InstanceId
+            RunId = $RunId
+            OutputRoot = $OutputRoot
+            ErrorAction = 'Stop'
+            Confirm = $false
+        }
+        if ($null -ne $SSASCredential) {
+            $parameters.Credential = $SSASCredential
+        }
+        if ($null -ne $WindowsCredential) {
+            $parameters.WindowsCredential = $WindowsCredential
+        }
+        $result = Get-SsasHealthSSASConfigEvidence @parameters @scope
+        $collectorResults.Add([pscustomobject]@{
+                Collector = 'SSASConfig'
+                Status = [string]$result.Status
+                ErrorCode = $null
+            })
+    }
+    catch {
+        $collectorResults.Add([pscustomobject]@{
+                Collector = 'SSASConfig'
                 Status = 'Failed'
                 ErrorCode = $_.Exception.GetType().FullName
             })
@@ -88,7 +158,7 @@ function Invoke-SsasHealthDirectCollectorSet {
         if ($null -ne $WindowsCredential) {
             $parameters.Credential = $WindowsCredential
         }
-        $result = Get-SsasHealthWindowsHostEvidence @parameters
+        $result = Get-SsasHealthWindowsHostEvidence @parameters @scope
         $collectorResults.Add([pscustomobject]@{
                 Collector = 'WindowsHost'
                 Status = [string]$result.Status
@@ -111,7 +181,8 @@ function Invoke-SsasHealthDirectCollectorSet {
             -RunId $RunId `
             -OutputRoot $OutputRoot `
             -ErrorAction Stop `
-            -Confirm:$false
+            -Confirm:$false `
+            @scope
         $collectorResults.Add([pscustomobject]@{
                 Collector = 'PerfMon'
                 Status = [string]$result.Status
@@ -140,7 +211,8 @@ function Invoke-SsasHealthDirectCollectorSet {
                 -MaximumOutputBytes $DeepDiveMaximumOutputBytes `
                 -CancellationToken $CancellationToken `
                 -ErrorAction Stop `
-                -Confirm:$false
+                -Confirm:$false `
+                @scope
             $collectorResults.Add([pscustomobject]@{
                     Collector = 'DeepDivePerfMon'
                     Status = [string]$result.Status
@@ -179,7 +251,7 @@ function Invoke-SsasHealthDirectCollectorSet {
             if ($null -ne $SSASCredential) {
                 $parameters.Credential = $SSASCredential
             }
-            $result = Get-SsasHealthSSASXEventEvidence @parameters
+            $result = Get-SsasHealthSSASXEventEvidence @parameters @scope
             $collectorResults.Add([pscustomobject]@{
                     Collector = 'SSASXEvents'
                     Status = [string]$result.Status
@@ -213,7 +285,7 @@ function Invoke-SsasHealthDirectCollectorSet {
             if ($null -ne $XEventSqlServerCredential) {
                 $parameters.Credential = $XEventSqlServerCredential
             }
-            $result = Get-SsasHealthSqlServerXEventEvidence @parameters
+            $result = Get-SsasHealthSqlServerXEventEvidence @parameters @scope
             $collectorResults.Add([pscustomobject]@{
                     Collector = 'SqlServerXEvents'
                     Status = [string]$result.Status
@@ -247,7 +319,8 @@ function Invoke-SsasHealthDirectCollectorSet {
                     -MetricsEndUtc $AzureMetricsEndUtc `
                     -CancellationToken $CancellationToken `
                     -ErrorAction Stop `
-                    -Confirm:$false
+                    -Confirm:$false `
+                    @scope
                 $collectorResults.Add([pscustomobject]@{
                         Collector = 'AzureEvidence'
                         Status = [string]$result.Status
@@ -266,6 +339,8 @@ function Invoke-SsasHealthDirectCollectorSet {
             }
         }
         else {
+            Register-SsasHealthExecutionSkippedOperation -TrackingScope $collectAction -OperationCode 'Collect.AzureEvidence' `
+                -Name 'Azure VM and Monitor evidence' -StatusReasonCode NotApproved
             $collectorResults.Add([pscustomobject]@{
                     Collector = 'AzureEvidence'
                     Status = 'NotCollected'
@@ -288,7 +363,17 @@ function Invoke-SsasHealthDirectCollectorSet {
             if ($null -ne $SqlAgentCredential) {
                 $parameters.Credential = $SqlAgentCredential
             }
-            $result = Get-SsasHealthSqlAgentEvidence @parameters
+            if (-not [string]::IsNullOrWhiteSpace($SqlAgentTimeZoneId)) {
+                $parameters.TimeZoneId = $SqlAgentTimeZoneId
+            }
+            if (-not [string]::IsNullOrWhiteSpace($SqlAgentHistoryStartDate)) {
+                $parameters.HistoryStartDate = $SqlAgentHistoryStartDate
+            }
+            if (-not [string]::IsNullOrWhiteSpace($SqlAgentHistoryEndDate)) {
+                $parameters.HistoryEndDate = $SqlAgentHistoryEndDate
+            }
+            $parameters.MaximumHistoryRows = $SqlAgentHistoryMaximumRows
+            $result = Get-SsasHealthSqlAgentEvidence @parameters @scope
             $collectorResults.Add([pscustomobject]@{
                     Collector = 'SQLAgent'
                     Status = [string]$result.Status
@@ -315,6 +400,7 @@ function Invoke-SsasHealthDirectCollectorSet {
         'Succeeded'
     }
     $endedAtUtc = [DateTime]::UtcNow.ToString('o')
+    $recordStep = Enter-SsasHealthExecutionOperation -TrackingScope $collectAction -OperationCode 'Collect.RecordStatus' -Name 'Record collection status'
     $statusPath = Join-Path $OutputRoot "runs/$RunId/$ServerId/collection-status.json"
     Write-SsasHealthJson -InputObject ([ordered]@{
             SchemaVersion = '1.0.0'
@@ -331,6 +417,8 @@ function Invoke-SsasHealthDirectCollectorSet {
     if (-not (Test-Json -LiteralPath $statusPath -SchemaFile $statusSchemaPath -ErrorAction Stop)) {
         throw [System.IO.InvalidDataException]::new('Direct collection status does not match its schema.')
     }
+    Complete-SsasHealthExecutionOperation -Operation $recordStep -Status Succeeded
+    Complete-SsasHealthExecutionOperation -Operation $collectAction
 
     [pscustomobject]@{
         Status = $runStatus

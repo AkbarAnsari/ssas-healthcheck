@@ -1,1 +1,1 @@
-ServerId,InstanceId,Platform,HostName,SSASInstance,AzureResourceId,Environment,Owner
+ServerId,InstanceId,Platform,HostName,SSASInstance,AzureResourceId,Environment,Owner,Criticality,SlaProcessingWindow,TimeZone,SsasMode,ProcessingWindowStart,ProcessingWindowEnd,SqlAgentServer,SqlAgentTimeZoneId

@@ -17,6 +17,12 @@ function Import-SsasHealthOfflineEvidence {
     .PARAMETER PackageRoot
     Path to an extracted evidence package directory.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Import-SsasHealthOfflineEvidence -PackageRoot .\EvidencePack
     #>
@@ -24,8 +30,20 @@ function Import-SsasHealthOfflineEvidence {
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string] $PackageRoot
+        [string] $PackageRoot,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Assess.VerifyPackage'
+        Name = 'Verify package and manifest'
+        Placement = 'PackageImport'
+        EvidenceRootParameter = 'PackageRoot'
+        RunIdFromPackageParameter = 'PackageRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $root = Get-SsasHealthFullPath -Path $PackageRoot
     if (-not (Test-Path -LiteralPath $root -PathType Container)) {
@@ -117,6 +135,7 @@ function Import-SsasHealthOfflineEvidence {
     $verified = 0
     $seenIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenSourceRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($artifact in @($manifest.Artifacts)) {
         if ([string]$artifact.RunId -ne [string]$manifest.RunId) {
             throw [System.IO.InvalidDataException]::new("Artifact RunId does not match the package: $($artifact.RelativePath)")
@@ -142,6 +161,10 @@ function Import-SsasHealthOfflineEvidence {
         }
         if (-not $seenPaths.Add(([string]$artifact.RelativePath).Replace('\', '/'))) {
             throw [System.IO.InvalidDataException]::new("Duplicate artifact path in manifest: $($artifact.RelativePath)")
+        }
+        $sourceIdentity = "$($artifact.ServerId)`n$($artifact.InstanceId)`n$([IO.Path]::GetFileName([string]$artifact.RelativePath))`n$($artifact.CollectorName)`n$($artifact.CollectedAtUtc)`n$($artifact.Sha256)"
+        if (-not $seenSourceRoles.Add($sourceIdentity)) {
+            throw [IO.InvalidDataException]::new("Duplicate logical source evidence in manifest: $($artifact.RelativePath)")
         }
 
         $artifactPath = Get-SsasHealthFullPath -Path (Join-Path $root ([string]$artifact.RelativePath))
@@ -173,6 +196,15 @@ function Import-SsasHealthOfflineEvidence {
         }
 
         $file = Get-Item -LiteralPath $artifactPath -ErrorAction Stop
+        if ($artifact.CollectedAtUtc) {
+            $collectedAt = [DateTimeOffset]::Parse([string]$artifact.CollectedAtUtc, [Globalization.CultureInfo]::InvariantCulture)
+            if ($collectedAt -gt [DateTimeOffset]::UtcNow.AddMinutes(10)) {
+                throw [IO.InvalidDataException]::new("Artifact collection timestamp is implausibly in the future: $($artifact.RelativePath)")
+            }
+            if ($collectedAt -gt [DateTimeOffset]::Parse([string]$manifest.ManifestCreatedAtUtc, [Globalization.CultureInfo]::InvariantCulture).AddMinutes(10)) {
+                throw [IO.InvalidDataException]::new("Artifact collection timestamp is after the manifest creation time: $($artifact.RelativePath)")
+            }
+        }
         if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw [System.IO.InvalidDataException]::new("Manifest artifact cannot be a symbolic link or reparse point: $($artifact.RelativePath)")
         }
@@ -195,7 +227,7 @@ function Import-SsasHealthOfflineEvidence {
             throw [System.IO.InvalidDataException]::new("Artifact privacy provenance is missing or does not match '$relativePath'.")
         }
         $sourceStatus = Get-SsasHealthArtifactSourceStatus -PackageRoot $root -RelativePath $relativePath `
-            -RunId ([string]$manifest.RunId) -ServerId ([string]$artifact.ServerId) `
+            -RunId ([string]$manifest.RunId) -CollectionMode ([string]$package.CollectionMode) -ServerId ([string]$artifact.ServerId) `
             -InstanceId ([string]$artifact.InstanceId)
         $statusPrecedence = @{ Succeeded = 0; NotApplicable = 1; Excluded = 2; Partial = 3; Failed = 4 }
         if ($statusPrecedence[[string]$artifact.Status] -lt $statusPrecedence[[string]$sourceStatus]) {
@@ -207,7 +239,7 @@ function Import-SsasHealthOfflineEvidence {
                 throw [System.IO.InvalidDataException]::new("Raw evidence does not match its schema: $relativePath")
             }
         }
-        if ($relativePath -match '(?i)^runs/[^/]+/([^/]+)/azure/(vm-inventory|monitor-metrics)\.json$') {
+        if ($relativePath -match '(?i)^runs/[^/]+/([^/]+)/azure/(vm-inventory|monitor-metrics|disks|network|extensions)\.json$') {
             $serverId = $Matches[1]
             $inventoryServer = @($inventory | Where-Object { [string]$_.ServerId -ceq $serverId })
             if ($inventoryServer.Count -ne 1 -or [string]$inventoryServer[0].Platform -ine 'AzureVM') {
@@ -237,13 +269,12 @@ function Import-SsasHealthOfflineEvidence {
             throw [System.IO.InvalidDataException]::new("EvidenceId does not match the artifact path and content hash: $relativePath")
         }
         $verified++
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $verified -Total @($manifest.Artifacts).Count -Unit Artifacts
     }
     foreach ($serverId in $azureCaptureByServer.Keys) {
         $captureFiles = $azureCaptureByServer[$serverId]
-        if ($captureFiles.ContainsKey('vm-inventory.json') -and
-            $captureFiles.ContainsKey('monitor-metrics.json') -and
-            $captureFiles['vm-inventory.json'] -cne $captureFiles['monitor-metrics.json']) {
-            throw [System.IO.InvalidDataException]::new("Azure VM and Monitor artifacts do not share a capture ID for server '$serverId'.")
+        if (@($captureFiles.Values | Sort-Object -Unique).Count -gt 1) {
+            throw [System.IO.InvalidDataException]::new("Azure evidence artifacts do not share a capture ID for server '$serverId'.")
         }
     }
     if (-not $seenPaths.Contains('inventory.csv')) {

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "RunId", "Servers"],
+  "additionalProperties": false,
+  "properties": {
+    "ReportSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string" },
+    "Servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "InstanceId", "Platform", "EvidenceCompleteness", "AssessmentCompleteness", "AssessmentOutcome", "Confidence", "EvidenceCount", "FindingCount", "RecommendationCount", "DiagnosticStatus", "EvidenceIds"],
+        "additionalProperties": false,
+        "properties": {
+          "ServerId": { "type": "string" }, "InstanceId": { "type": "string" }, "Platform": { "type": "string" },
+          "EvidenceCompleteness": { "type": "string" }, "AssessmentCompleteness": { "type": "boolean" },
+          "AssessmentOutcome": { "type": "string" }, "Confidence": { "type": "string" },
+          "EvidenceCount": { "type": "integer", "minimum": 0 }, "FindingCount": { "type": "integer", "minimum": 0 },
+          "RecommendationCount": { "type": "integer", "minimum": 0 }, "DiagnosticStatus": { "type": "string" },
+          "EvidenceIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["ReportSchemaVersion", "RunId", "Scope", "ServerCount", "Profiles", "MetricSummaries"],
   "properties": {
-    "ReportSchemaVersion": { "const": "1.0.0" },
+    "ReportSchemaVersion": { "const": "1.1.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "Scope": { "const": "DescriptiveOnly" },
     "ServerCount": { "type": "integer", "minimum": 2 },
@@ -14,15 +14,15 @@
       "minItems": 2,
       "items": {
         "type": "object",
-        "required": ["ServerId", "InstanceId", "Platform", "CompletenessStatus", "MissingKinds", "TriageStatus", "Score", "EvidenceCount", "EvidenceIds", "HostMetrics", "ModelInventoryStatus", "ModelMetrics"],
+        "required": ["ServerId", "InstanceId", "Platform", "CompletenessStatus", "MissingKinds", "TriageStatus", "Score", "EvidenceCount", "EvidenceIds", "HostMetrics", "PeerGroupDimensions", "PeerGroupId", "PeerGroupStatus", "OutlierChecks", "ModelInventoryStatus", "ModelMetrics"],
         "properties": {
           "ServerId": { "type": "string", "minLength": 1 },
           "InstanceId": { "type": "string", "minLength": 1 },
-          "Platform": { "enum": ["OnPremises", "AzureVM"] },
+          "Platform": { "enum": ["OnPremises", "AzureVM", "AzureAnalysisServices"] },
           "CompletenessStatus": { "enum": ["Complete", "Incomplete"] },
           "MissingKinds": { "type": "array", "items": { "type": "string" } },
           "TriageStatus": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
-          "Score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+          "Score": { "type": ["number", "null"], "minimum": 0, "multipleOf": 0.5 },
           "EvidenceCount": { "type": "integer", "minimum": 0 },
           "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
           "HostMetrics": {
@@ -36,6 +36,40 @@
               "MemoryBytes": { "type": ["integer", "null"], "minimum": 0 }
             },
             "additionalProperties": false
+          },
+          "PeerGroupDimensions": {
+            "type": "object",
+            "required": ["Platform", "OperatingSystemVersion", "ModelModeFamily", "CompatibilityFamily", "ModelScale"],
+            "properties": {
+              "Platform": { "enum": ["OnPremises", "AzureVM", "AzureAnalysisServices"] },
+              "OperatingSystemVersion": { "type": ["string", "null"] },
+              "ModelModeFamily": { "type": ["string", "null"] },
+              "CompatibilityFamily": { "type": ["string", "null"] },
+              "ModelScale": { "type": ["string", "null"] }
+            },
+            "additionalProperties": false
+          },
+          "PeerGroupId": { "type": ["string", "null"], "pattern": "^peer-[a-f0-9]{16}$" },
+          "PeerGroupStatus": { "enum": ["Comparable", "NotComparable"] },
+          "OutlierChecks": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "items": {
+              "type": "object",
+              "required": ["Metric", "Status", "Value", "PeerCount", "LowerFence", "UpperFence", "Method", "ReasonCode"],
+              "properties": {
+                "Metric": { "enum": ["LogicalProcessorCount", "MemoryBytes", "ModelCount", "TableCount", "MeasureCount", "PartitionCount", "RelationshipCount"] },
+                "Status": { "enum": ["Outlier", "WithinRange", "NotEvaluated"] },
+                "Value": { "type": ["number", "null"] },
+                "PeerCount": { "type": "integer", "minimum": 0 },
+                "LowerFence": { "type": ["number", "null"] },
+                "UpperFence": { "type": ["number", "null"] },
+                "Method": { "const": "TukeyIqr1.5" },
+                "ReasonCode": { "type": ["string", "null"], "enum": ["MissingPeerGroupDimension", "MetricUnavailable", "InsufficientPeerCount", "OutsidePeerFences", null] }
+              },
+              "additionalProperties": false
+            }
           },
           "ModelInventoryStatus": { "enum": ["Available", "Partial", "Unknown"] },
           "ModelMetrics": {
@@ -51,6 +85,16 @@
             "additionalProperties": false
           }
         },
+        "allOf": [
+          {
+            "if": { "properties": { "PeerGroupStatus": { "const": "Comparable" } }, "required": ["PeerGroupStatus"] },
+            "then": { "properties": { "PeerGroupId": { "type": "string" } } }
+          },
+          {
+            "if": { "properties": { "PeerGroupStatus": { "const": "NotComparable" } }, "required": ["PeerGroupStatus"] },
+            "then": { "properties": { "PeerGroupId": { "type": "null" } } }
+          }
+        ],
         "additionalProperties": false
       }
     },

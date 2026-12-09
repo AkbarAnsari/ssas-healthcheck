@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/execution-event.schema.json",
+  "title": "Execution tracking journal record (one line of execution-events.jsonl)",
+  "type": "object",
+  "required": ["SchemaVersion", "Sequence", "TimestampUtc", "WorkflowId", "AttemptId", "EventType", "NodeId", "Data"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "Sequence": { "type": "integer", "minimum": 1 },
+    "TimestampUtc": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "WorkflowId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "AttemptId": { "type": "string", "pattern": "^at-[0-9a-f]{12}$" },
+    "EventType": { "enum": ["AttemptStarted", "AttemptInterrupted", "AttemptEnded", "NodeCreated", "NodeRunning", "NodeProgress", "NodeEnded", "JournalTailDiscarded", "SnapshotRebuilt", "JobCreated", "JobStateChanged", "WorkflowStarted", "WorkflowEnded", "ActivityRetry", "ActivityWarning", "EventProcessed"] },
+    "NodeId": { "type": ["string", "null"], "pattern": "^n-[0-9]{5}$" },
+    "JobId": { "type": "string", "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+    "EventId": { "type": "string", "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}-E[0-9]+$" },
+    "CorrelationId": { "type": "string", "format": "uuid" },
+    "Severity": { "enum": ["Information", "Warning", "Error"] },
+    "Outcome": { "type": ["string", "null"] },
+    "Data": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "EventType": { "const": "JobCreated" } } },
+      "then": { "properties": { "NodeId": { "type": "null" }, "Data": {
+        "required": ["JobId", "JobGuid"],
+        "properties": {
+          "JobId": { "type": "string", "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+          "JobGuid": { "type": "string", "format": "uuid" },
+          "InitialStatus": { "enum": ["Created", "Queued"] },
+          "Metadata": { "type": "object", "additionalProperties": false,
+            "required": ["JobName", "JobType", "JobDefinitionVersion", "RequestedBy", "ExecutionContext", "ConfigurationReference", "CorrelationId", "ParentJobId"],
+            "properties": {
+              "JobName": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "JobType": { "type": "string", "enum": ["Estate", "Direct", "Offline", "Operation"] },
+              "JobDefinitionVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+              "RequestedBy": { "type": "string", "maxLength": 128 },
+              "ExecutionContext": { "type": "object" },
+              "ConfigurationReference": { "type": "string", "enum": ["request.json"] },
+              "CorrelationId": { "type": "string", "format": "uuid" },
+              "ParentJobId": { "type": ["string", "null"], "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+              "WorkflowReferences": { "type": "array", "minItems": 1, "items": { "type": "string", "maxLength": 128 } }
+            }
+          }
+        },
+        "additionalProperties": false
+      } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "enum": ["WorkflowStarted", "WorkflowEnded", "ActivityRetry", "ActivityWarning", "EventProcessed"] } } },
+      "then": { "properties": { "Data": { "type": "object" } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "JobStateChanged" } } },
+      "then": { "properties": { "NodeId": { "type": "null" }, "Data": {
+        "required": ["State", "Recovery"],
+        "properties": { "State": { "enum": ["Validating", "Queued", "Running", "Pausing", "Paused", "Cancelling", "Completed", "CompletedWithWarnings", "Failed", "Cancelled", "Interrupted", "Initializing", "CancelRequested"] }, "Recovery": { "type": "boolean" } },
+        "additionalProperties": false
+      } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "AttemptStarted" } } },
+      "then": {
+        "properties": {
+          "NodeId": { "type": "null" },
+          "Data": {
+            "required": ["AttemptNumber", "Reason", "PreviousAttemptId", "WorkflowType", "RunId", "ExecutionHost"],
+            "properties": {
+              "AttemptNumber": { "type": "integer", "minimum": 1 },
+              "Reason": { "enum": ["Initial", "Resume", "Retry"] },
+              "WorkflowType": { "enum": ["Estate", "Direct", "Offline", "Operation"] }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "EventType": { "enum": ["NodeCreated", "NodeRunning", "NodeProgress", "NodeEnded"] } } },
+      "then": { "properties": { "NodeId": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "NodeCreated" } } },
+      "then": {
+        "properties": {
+          "Data": {
+            "required": ["Status", "Node"],
+            "properties": { "Status": { "enum": ["Pending", "Running"] }, "Node": { "type": "object" } }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "NodeProgress" } } },
+      "then": {
+        "properties": {
+          "Data": {
+            "required": ["Completed", "Total", "Unit"],
+            "properties": {
+              "Completed": { "type": "integer", "minimum": 0 },
+              "Total": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "NodeEnded" } } },
+      "then": {
+        "properties": {
+          "Data": {
+            "required": ["Status", "DurationMs", "Failure", "StatusReasonCode", "EvidenceCompleteness", "HealthTriage"],
+            "properties": {
+              "Status": { "enum": ["Succeeded", "Partial", "Failed", "Cancelled", "Skipped", "NotApplicable"] },
+              "DurationMs": { "type": ["integer", "null"], "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "AttemptEnded" } } },
+      "then": { "properties": { "Data": { "required": ["Status"], "properties": { "Status": { "enum": ["Succeeded", "Partial", "Failed", "Cancelled", "Skipped", "NotApplicable"] } } } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "JournalTailDiscarded" } } },
+      "then": { "properties": { "Data": { "required": ["DiscardedByteCount", "DiscardedSha256", "SidecarFileName"] } } }
+    },
+    {
+      "if": { "properties": { "EventType": { "const": "SnapshotRebuilt" } } },
+      "then": { "properties": { "Data": { "required": ["Reason"], "properties": { "Reason": { "enum": ["Missing", "Invalid", "Stale"] } } } } }
+    }
+  ],
+  "additionalProperties": false
+}

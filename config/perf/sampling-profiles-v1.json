@@ -1,0 +1,8 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Profiles": [
+    { "Name": "Baseline", "DurationSeconds": 600, "SampleIntervalSeconds": 15, "MaximumOutputBytes": 8388608, "IncludeSSASCounters": false },
+    { "Name": "DeepDive", "DurationSeconds": 600, "SampleIntervalSeconds": 15, "MaximumOutputBytes": 8388608, "IncludeSSASCounters": true },
+    { "Name": "ShortDiagnostic", "DurationSeconds": 120, "SampleIntervalSeconds": 5, "MaximumOutputBytes": 4194304, "IncludeSSASCounters": true }
+  ]
+}

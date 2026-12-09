@@ -7,7 +7,8 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     Requires explicit Deep Dive approval and ShouldProcess confirmation. Sampling
     is limited to the reviewed counter catalog, a maximum five-minute window, and
     a bounded output size. Cancellation is observed between synchronous counter
-    reads and during sample interval waits.
+    reads and during sample interval waits. Logman mode is local-host-only and
+    converts its temporary BLG through relog to CSV before publishing sanitized JSON.
 
     .OUTPUTS
     PSCustomObject describing bounded capture status and output path.
@@ -19,8 +20,23 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     .PARAMETER ApproveDeepDive
     Explicitly approves this bounded Deep Dive capture.
 
+    .PARAMETER CaptureMethod
+    Chooses Get-Counter sampling or a bounded local logman collector set.
+
+    .PARAMETER IncludeSSASCounters
+    Adds the fixed SSAS counter groups to Get-Counter collection.
+
+    .PARAMETER PerfMonInstanceName
+    Local SSAS instance name used only to build approved counter paths; it is not persisted.
+
     .PARAMETER CancellationToken
     Optional token checked between counter reads and during interval waits.
+
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
 
     .EXAMPLE
     Get-SsasHealthWindowsDeepDivePerfMonEvidence -ComputerName synthetic.example.invalid -ServerId SYN-01 -InstanceId instance-0001 -RunId pilot-001 -OutputRoot .\EvidencePack -ApproveDeepDive -DurationSeconds 30 -SampleIntervalSeconds 1 -WhatIf
@@ -43,15 +59,46 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
         [ValidateNotNullOrEmpty()]
         [string] $OutputRoot,
         [switch] $ApproveDeepDive,
-        [ValidateRange(2, 300)]
+        [ValidateSet('DeepDive', 'ShortDiagnostic')]
+        [string] $SamplingProfile = 'DeepDive',
+        [ValidateSet('Get-Counter', 'Logman')]
+        [string] $CaptureMethod = 'Get-Counter',
+        [switch] $IncludeSSASCounters,
+        [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._$-]{0,62}$')]
+        [string] $PerfMonInstanceName,
+        [ValidateRange(2, 3600)]
         [int] $DurationSeconds = 30,
         [ValidateRange(1, 60)]
         [int] $SampleIntervalSeconds = 1,
         [ValidateRange(65536, 8388608)]
         [int] $MaximumOutputBytes = 1048576,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
 
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.DeepDivePerfMon'
+        Name = 'Deep Dive PerfMon capture'
+        Placement = 'ServerCollection'
+        Mandatory = $false
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+        TargetParameters = @{ HostName = 'ComputerName' }
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
+
+    $resolvedProfile = Read-SsasHealthPerformanceProfile -Name $SamplingProfile
+    if (-not $PSBoundParameters.ContainsKey('DurationSeconds')) { $DurationSeconds = [int]$resolvedProfile.DurationSeconds }
+    if (-not $PSBoundParameters.ContainsKey('SampleIntervalSeconds')) { $SampleIntervalSeconds = [int]$resolvedProfile.SampleIntervalSeconds }
+    if (-not $PSBoundParameters.ContainsKey('MaximumOutputBytes')) { $MaximumOutputBytes = [int]$resolvedProfile.MaximumOutputBytes }
+    $includeSsasCounters = $IncludeSSASCounters -or $CaptureMethod -ceq 'Logman'
+    if ($includeSsasCounters -and [string]::IsNullOrWhiteSpace($PerfMonInstanceName)) {
+        throw [System.ArgumentException]::new('PerfMonInstanceName is required when collecting SSAS counters.')
+    }
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if ($DurationSeconds % $SampleIntervalSeconds -ne 0) {
         throw [System.ArgumentException]::new('DurationSeconds must be evenly divisible by SampleIntervalSeconds.')
@@ -103,6 +150,13 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     }
     $catalog = Read-SsasHealthJson -Path $catalogPath
     Assert-SsasHealthPerfCounterCatalog -Catalog $catalog
+    $counterProfile = if ($includeSsasCounters) { 'WindowsAndSSAS' } else { 'WindowsBaseline' }
+    $counterDefinitions = if ($includeSsasCounters) {
+        @($catalog.Counters)
+    }
+    else {
+        @($catalog.Counters | Where-Object { [string]$_.CounterGroup -ceq 'Windows' })
+    }
 
     $captureId = [guid]::NewGuid().ToString('N')
     $relativeDirectory = "runs/$RunId/$ServerId/perf/deep-dive"
@@ -135,23 +189,32 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
             CaptureId = $captureId
             OutputPath = $outputPath
             SampleCount = 0
+            CollectionMethod = $CaptureMethod
+            Profile = $SamplingProfile
+            CounterProfile = $counterProfile
         }
     }
 
-    if (-not (Get-Command -Name Get-Counter -ErrorAction SilentlyContinue)) {
+    if ($CaptureMethod -ceq 'Get-Counter' -and -not (Get-Command -Name Get-Counter -ErrorAction SilentlyContinue)) {
         throw [System.InvalidOperationException]::new('Get-Counter is unavailable on this system.')
     }
 
     $shortComputerName = ($ComputerName -split '\.', 2)[0]
     $isLocal = $ComputerName -in @('.', 'localhost', '127.0.0.1', $env:COMPUTERNAME) -or
         $shortComputerName -ieq $env:COMPUTERNAME
-    $maximumSampleRounds = [int]($DurationSeconds / $SampleIntervalSeconds) + 1
+    if ($CaptureMethod -ceq 'Logman' -and -not $isLocal) {
+        throw [System.ArgumentException]::new('Logman capture runs on the collector host; ComputerName must identify this host.')
+    }
+    $maximumSampleRounds = [int]($DurationSeconds / $SampleIntervalSeconds)
+    if ($CaptureMethod -ceq 'Get-Counter') {
+        $maximumSampleRounds++
+    }
     $samples = [System.Collections.Generic.List[object]]::new()
     $failures = [System.Collections.Generic.List[object]]::new()
     $successRoundsByCounter = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $failureCountByCounter = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $lastTimestampByInstance = [System.Collections.Generic.Dictionary[string, DateTime]]::new([System.StringComparer]::Ordinal)
-    foreach ($counter in @($catalog.Counters)) {
+    foreach ($counter in $counterDefinitions) {
         $successRoundsByCounter.Add([string]$counter.CounterId, 0)
         $failureCountByCounter.Add([string]$counter.CounterId, 0)
     }
@@ -159,103 +222,153 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     $startedAtUtc = [DateTime]::UtcNow
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $sampleRoundCount = 0
-    for ($sampleIndex = 0; $sampleIndex -lt $maximumSampleRounds; $sampleIndex++) {
-        $CancellationToken.ThrowIfCancellationRequested()
-        if ($sampleIndex -gt 0) {
-            $targetMilliseconds = $sampleIndex * $SampleIntervalSeconds * 1000
-            $remainingMilliseconds = [int][Math]::Max(0, [Math]::Ceiling($targetMilliseconds - $clock.Elapsed.TotalMilliseconds))
-            if ($remainingMilliseconds -gt 0) {
-                Wait-SsasHealthDeepDiveInterval -Milliseconds $remainingMilliseconds -CancellationToken $CancellationToken
+    if ($CaptureMethod -ceq 'Logman') {
+        $logmanStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation `
+            -OperationCode 'Collect.DeepDivePerfMon.Logman' -Name 'Capture and convert owned logman collector set'
+        try {
+            $logmanResult = Invoke-SsasHealthPerfMonLogmanCapture `
+                -CounterDefinitions $counterDefinitions `
+                -InstanceName $PerfMonInstanceName `
+                -DurationSeconds $DurationSeconds `
+                -SampleIntervalSeconds $SampleIntervalSeconds `
+                -CancellationToken $CancellationToken
+            $sampleRoundCount = [int]$logmanResult.SampleRoundCount
+            $startedAtUtc = [DateTime]::Parse(
+                [string]$logmanResult.StartedAtUtc,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind
+            ).ToUniversalTime()
+            $endedAtUtc = [DateTime]::Parse(
+                [string]$logmanResult.EndedAtUtc,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind
+            ).ToUniversalTime()
+            foreach ($sample in @($logmanResult.Samples)) {
+                $samples.Add($sample)
+                $successRoundsByCounter[[string]$sample.CounterId]++
             }
+            foreach ($failure in @($logmanResult.Failures)) {
+                $failures.Add($failure)
+                $failureCountByCounter[[string]$failure.CounterId]++
+            }
+            Write-SsasHealthExecutionProgress -Operation $logmanStep -Completed $sampleRoundCount `
+                -Total $maximumSampleRounds -Unit 'Sample rounds' -Force
+            $logmanStatus = if ($failures.Count -eq 0 -and $sampleRoundCount -eq $maximumSampleRounds) {
+                'Succeeded'
+            }
+            else {
+                'Partial'
+            }
+            Complete-SsasHealthExecutionOperation -Operation $logmanStep -Status $logmanStatus
         }
-        if ($clock.Elapsed.TotalSeconds -gt $DurationSeconds) {
-            break
-        }
-
-        $sampleRoundCount++
-        foreach ($counter in @($catalog.Counters)) {
-            $CancellationToken.ThrowIfCancellationRequested()
-            $roundSamples = [System.Collections.Generic.List[object]]::new()
-            $roundTimestamps = [System.Collections.Generic.Dictionary[string, DateTime]]::new([System.StringComparer]::Ordinal)
-            try {
-                $parameters = @{
-                    Counter = [string]$counter.CounterPath
-                    ErrorAction = 'Stop'
-                }
-                if (-not $isLocal) {
-                    $parameters.ComputerName = $ComputerName
-                }
-                $response = Get-Counter @parameters
-                $counterSampleItems = @($response.CounterSamples)
-                if ($counterSampleItems.Count -eq 0 -or $counterSampleItems.Count -gt 16) {
-                    throw [System.IO.InvalidDataException]::new('Counter returned an empty or excessive set of instances.')
-                }
-                foreach ($counterSample in $counterSampleItems) {
-                    $instanceName = if ([string]::IsNullOrWhiteSpace([string]$counterSample.InstanceName)) {
-                        $null
-                    }
-                    else {
-                        [string]$counterSample.InstanceName
-                    }
-                    if ($counterSample.Timestamp -isnot [DateTime]) {
-                        throw [System.IO.InvalidDataException]::new('Counter returned an invalid timestamp.')
-                    }
-                    $timestamp = ([DateTime]$counterSample.Timestamp).ToUniversalTime()
-                    $value = [double]$counterSample.CookedValue
-                    if (-not [double]::IsFinite($value) -or $value -lt 0) {
-                        throw [System.IO.InvalidDataException]::new('Counter returned an invalid value.')
-                    }
-
-                    if ($null -ne $instanceName -and $instanceName.Length -gt 256) {
-                        throw [System.IO.InvalidDataException]::new('Counter returned an excessive instance name.')
-                    }
-                    # Keep instance identity only as an in-memory series key; persisted samples omit it.
-                    $instanceKey = "$($counter.CounterId)|$instanceName"
-                    $sampleWindowSeconds = $null
-                    $previousTimestamp = [DateTime]::MinValue
-                    if ($lastTimestampByInstance.TryGetValue($instanceKey, [ref]$previousTimestamp)) {
-                        $sampleWindowSeconds = ($timestamp - $previousTimestamp).TotalSeconds
-                        if ($sampleWindowSeconds -le 0) {
-                            throw [System.IO.InvalidDataException]::new('Counter returned a non-increasing timestamp.')
-                        }
-                    }
-                    $roundSamples.Add([ordered]@{
-                        CounterId = [string]$counter.CounterId
-                        SampleIndex = $sampleIndex
-                        TimestampUtc = $timestamp.ToString('o')
-                        SampleWindowSeconds = $sampleWindowSeconds
-                        InstanceName = $null
-                        Value = $value
-                        Unit = [string]$counter.Unit
-                    })
-                    $roundTimestamps[$instanceKey] = $timestamp
-                }
-                foreach ($sample in $roundSamples) {
-                    $samples.Add($sample)
-                }
-                foreach ($key in $roundTimestamps.Keys) {
-                    $lastTimestampByInstance[$key] = $roundTimestamps[$key]
-                }
-                $successRoundsByCounter[[string]$counter.CounterId]++
-            }
-            catch [System.OperationCanceledException] {
-                throw
-            }
-            catch {
-                $failureCountByCounter[[string]$counter.CounterId]++
-                $failures.Add([ordered]@{
-                    CounterId = [string]$counter.CounterId
-                    SampleIndex = $sampleIndex
-                    ErrorCode = $_.Exception.GetType().FullName
-                })
-            }
+        catch {
+            Write-SsasHealthExecutionFailure -Operation $logmanStep -ErrorRecord $_
+            throw
         }
     }
+    else {
+        $sampleStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.DeepDivePerfMon.Sampling' -Name 'Sample counters'
+        for ($sampleIndex = 0; $sampleIndex -lt $maximumSampleRounds; $sampleIndex++) {
+            $CancellationToken.ThrowIfCancellationRequested()
+            if ($sampleIndex -gt 0) {
+                $targetMilliseconds = $sampleIndex * $SampleIntervalSeconds * 1000
+                $remainingMilliseconds = [int][Math]::Max(0, [Math]::Ceiling($targetMilliseconds - $clock.Elapsed.TotalMilliseconds))
+                if ($remainingMilliseconds -gt 0) {
+                    Wait-SsasHealthDeepDiveInterval -Milliseconds $remainingMilliseconds -CancellationToken $CancellationToken
+                }
+            }
+            if ($clock.Elapsed.TotalSeconds -gt $DurationSeconds) {
+                break
+            }
+
+            Write-SsasHealthExecutionProgress -Operation $sampleStep -Completed $sampleRoundCount -Total $maximumSampleRounds -Unit 'Sample rounds'
+            $sampleRoundCount++
+            foreach ($counter in $counterDefinitions) {
+                $CancellationToken.ThrowIfCancellationRequested()
+                $roundSamples = [System.Collections.Generic.List[object]]::new()
+                $roundTimestamps = [System.Collections.Generic.Dictionary[string, DateTime]]::new([System.StringComparer]::Ordinal)
+                try {
+                    $parameters = @{
+                        Counter = Get-SsasHealthPerfMonCounterPath -Counter $counter -InstanceName $PerfMonInstanceName
+                        ErrorAction = 'Stop'
+                    }
+                    if (-not $isLocal) {
+                        $parameters.ComputerName = $ComputerName
+                    }
+                    $response = Get-Counter @parameters
+                    $counterSampleItems = @($response.CounterSamples)
+                    if ($counterSampleItems.Count -eq 0 -or $counterSampleItems.Count -gt 16) {
+                        throw [System.IO.InvalidDataException]::new('Counter returned an empty or excessive set of instances.')
+                    }
+                    foreach ($counterSample in $counterSampleItems) {
+                        $instanceName = if ([string]::IsNullOrWhiteSpace([string]$counterSample.InstanceName)) {
+                            $null
+                        }
+                        else {
+                            [string]$counterSample.InstanceName
+                        }
+                        if ($counterSample.Timestamp -isnot [DateTime]) {
+                            throw [System.IO.InvalidDataException]::new('Counter returned an invalid timestamp.')
+                        }
+                        $timestamp = ([DateTime]$counterSample.Timestamp).ToUniversalTime()
+                        $value = [double]$counterSample.CookedValue
+                        if (-not [double]::IsFinite($value) -or $value -lt 0) {
+                            throw [System.IO.InvalidDataException]::new('Counter returned an invalid value.')
+                        }
+                        if ($null -ne $instanceName -and $instanceName.Length -gt 256) {
+                            throw [System.IO.InvalidDataException]::new('Counter returned an excessive instance name.')
+                        }
+                        $instanceKey = "$($counter.CounterId)|$instanceName"
+                        $sampleWindowSeconds = $null
+                        $previousTimestamp = [DateTime]::MinValue
+                        if ($lastTimestampByInstance.TryGetValue($instanceKey, [ref]$previousTimestamp)) {
+                            $sampleWindowSeconds = ($timestamp - $previousTimestamp).TotalSeconds
+                            if ($sampleWindowSeconds -le 0) {
+                                throw [System.IO.InvalidDataException]::new('Counter returned a non-increasing timestamp.')
+                            }
+                        }
+                        $roundSamples.Add([ordered]@{
+                            CounterId = [string]$counter.CounterId
+                            SampleIndex = $sampleIndex
+                            TimestampUtc = $timestamp.ToString('o')
+                            SampleWindowSeconds = $sampleWindowSeconds
+                            InstanceName = $null
+                            Value = $value
+                            Unit = [string]$counter.Unit
+                        })
+                        $roundTimestamps[$instanceKey] = $timestamp
+                    }
+                    foreach ($sample in $roundSamples) {
+                        $samples.Add($sample)
+                    }
+                    foreach ($key in $roundTimestamps.Keys) {
+                        $lastTimestampByInstance[$key] = $roundTimestamps[$key]
+                    }
+                    $successRoundsByCounter[[string]$counter.CounterId]++
+                }
+                catch [System.OperationCanceledException] {
+                    throw
+                }
+                catch {
+                    $failureCountByCounter[[string]$counter.CounterId]++
+                    $failures.Add([ordered]@{
+                        CounterId = [string]$counter.CounterId
+                        SampleIndex = $sampleIndex
+                        ErrorCode = $_.Exception.GetType().FullName
+                    })
+                }
+            }
+        }
+        Complete-SsasHealthExecutionOperation -Operation $sampleStep -Status Succeeded
+    }
     $clock.Stop()
-    $endedAtUtc = [DateTime]::UtcNow
+    if ($CaptureMethod -ceq 'Get-Counter') {
+        $endedAtUtc = [DateTime]::UtcNow
+        Write-SsasHealthExecutionProgress -Operation $sampleStep -Completed $sampleRoundCount -Total $maximumSampleRounds -Unit 'Sample rounds' -Force
+    }
     $CancellationToken.ThrowIfCancellationRequested()
 
-    $counterResults = foreach ($counter in @($catalog.Counters)) {
+    $counterResults = foreach ($counter in $counterDefinitions) {
         $successfulRounds = $successRoundsByCounter[[string]$counter.CounterId]
         $errorCount = $failureCountByCounter[[string]$counter.CounterId]
         $counterStatus = if ($successfulRounds -eq 0) {
@@ -289,13 +402,16 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
         'Partial'
     }
     $evidence = [ordered]@{
-        SchemaVersion = '1.1.0'
+        SchemaVersion = '1.2.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
         CollectionMode = 'Direct'
         CaptureId = $captureId
         CollectorName = 'Get-SsasHealthWindowsDeepDivePerfMonEvidence'
+        CollectionMethod = $CaptureMethod
+        CounterProfile = $counterProfile
+        Profile = $SamplingProfile
         StartedAtUtc = $startedAtUtc.ToString('o')
         EndedAtUtc = $endedAtUtc.ToString('o')
         RequestedDurationSeconds = $DurationSeconds
@@ -314,6 +430,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
     }
 
     $schemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/windows-deep-dive-perfmon.schema.json'
+    $publishStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.DeepDivePerfMon.Publish' -Name 'Validate and publish capture'
     $CancellationToken.ThrowIfCancellationRequested()
     $null = New-Item -ItemType Directory -Path $outputDirectory -Force -ErrorAction Stop
     try {
@@ -341,6 +458,7 @@ function Get-SsasHealthWindowsDeepDivePerfMonEvidence {
             Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction Stop
         }
     }
+    Complete-SsasHealthExecutionOperation -Operation $publishStep -Status Succeeded
 
     [pscustomobject]@{
         CollectorName = [string]$evidence.CollectorName

@@ -20,6 +20,12 @@ function Invoke-SsasHealthRuleEvaluation {
     .PARAMETER RulesPath
     Reviewed JSON rule catalog.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Invoke-SsasHealthRuleEvaluation -CanonicalPath .\EvidencePack\normalized\1.0.0\canonical-evidence.json -RulesPath .\config\rules\baseline.json
     #>
@@ -30,8 +36,19 @@ function Invoke-SsasHealthRuleEvaluation {
         [string] $CanonicalPath,
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string] $RulesPath
+        [string] $RulesPath,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Assess.Rules'
+        Name = 'Evaluate rules'
+        EvidenceRootParameter = 'CanonicalPath'
+        EvidenceRootAncestorLevels = 3
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $rulesFullPath = Get-SsasHealthFullPath -Path $RulesPath
     if (-not (Test-Path -LiteralPath $rulesFullPath -PathType Leaf)) {
@@ -41,12 +58,18 @@ function Invoke-SsasHealthRuleEvaluation {
         throw [System.IO.InvalidDataException]::new('Reviewed rule catalog cannot be a symbolic link or reparse point.')
     }
     $ruleDocument = Read-SsasHealthJson -Path $rulesFullPath
-    if ($ruleDocument.SchemaVersion -ne '1.0.0' -or -not $ruleDocument.Rules) {
-        throw [System.IO.InvalidDataException]::new('Rules file must declare SchemaVersion 1.0.0 and a non-empty Rules array.')
+    if ($ruleDocument.SchemaVersion -notin @('1.2.0', '2.0.0') -or -not $ruleDocument.Rules) {
+        throw [System.IO.InvalidDataException]::new('Rules file must declare a supported schema version and a non-empty Rules array.')
     }
 
-    $allowedOperators = @('EvidenceKindPresent', 'EvidenceCountAtLeast')
+    $allowedOperators = @('EvidenceKindPresent', 'EvidenceCountAtLeast', 'Equals', 'NotEquals', 'GreaterThan',
+        'GreaterThanOrEqual', 'LessThan', 'LessThanOrEqual', 'Between', 'In', 'NotIn', 'Exists', 'Missing',
+        'RatioGreaterThan', 'RatioGreaterThanOrEqual', 'RatioLessThan', 'RatioLessThanOrEqual',
+        'ThresholdGreaterThan', 'ThresholdGreaterThanOrEqual', 'ThresholdLessThan', 'ThresholdLessThanOrEqual',
+        'PeerGreaterThanRatio', 'PeerLessThanRatio')
     $allowedSeverities = @('Informational', 'Low', 'Medium', 'High', 'Critical')
+    $allowedClasses = @('Documented', 'CustomerSla', 'EstateRelative', 'EvidenceQuality')
+    $allowedEvidenceGaps = @('None', 'Optional', 'Required')
     $seenIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($rule in @($ruleDocument.Rules)) {
         if ([string]::IsNullOrWhiteSpace([string]$rule.RuleId) -or -not $seenIds.Add([string]$rule.RuleId)) {
@@ -59,6 +82,14 @@ function Invoke-SsasHealthRuleEvaluation {
         }
         if ([string]$rule.Severity -notin $allowedSeverities -or [string]::IsNullOrWhiteSpace([string]$rule.Title)) {
             throw [System.IO.InvalidDataException]::new("Rule '$($rule.RuleId)' has an invalid severity or empty title.")
+        }
+        if ([string]$rule.RuleClass -notin $allowedClasses -or
+            $rule.HardTrigger -isnot [bool] -or $rule.Hypothesis -isnot [bool] -or
+            [string]$rule.EvidenceGap -notin $allowedEvidenceGaps) {
+            throw [System.IO.InvalidDataException]::new("Rule '$($rule.RuleId)' has invalid scoring metadata.")
+        }
+        if ([string]$rule.EvidenceGap -ne 'None' -and [string]$rule.RuleClass -ne 'EvidenceQuality') {
+            throw [System.IO.InvalidDataException]::new("Rule '$($rule.RuleId)' evidence gaps require the EvidenceQuality class.")
         }
         if ($rule.Operator -eq 'EvidenceKindPresent' -and [string]::IsNullOrWhiteSpace([string]$rule.Value)) {
             throw [System.IO.InvalidDataException]::new("Rule '$($rule.RuleId)' requires a non-empty evidence kind.")
@@ -92,50 +123,92 @@ function Invoke-SsasHealthRuleEvaluation {
     $canonical = $verified.Canonical
     $requirements = Read-SsasHealthEvidenceRequirementCatalog
     $serverPartitions = Get-SsasHealthServerAssessmentPartition -VerifiedCanonical $verified
+    $normalizedRoot = Split-Path -Parent (Split-Path -Parent $CanonicalPath)
+    $entityPath = Join-Path $normalizedRoot '2.0.0/canonical-entities.json'
+    $entitySetDocument = if (Test-Path -LiteralPath $entityPath) {
+        (Read-SsasHealthVerifiedCanonicalEntitySet -Path $entityPath).EntitySet
+    }
+    else {
+        ConvertTo-SsasHealthCanonicalEntitySet -CanonicalEvidence $canonical -Manifest $verified.Manifest
+    }
+    $fieldCatalog = Get-SsasHealthCanonicalRuleFieldCatalog
+    $entitySetsByServer = @{}
+    foreach ($serverId in @($serverPartitions.Keys)) {
+        $entitySetsByServer[$serverId] = $entitySetDocument
+    }
+    $evaluatedServers = 0
     $results = foreach ($serverId in @($serverPartitions.Keys | Sort-Object)) {
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $evaluatedServers -Total $serverPartitions.Count -Unit Servers
+        $evaluatedServers++
         $serverGroup = $serverPartitions[$serverId]
         $allServerEvidence = @($serverGroup.Evidence)
         $serverEvidence = @($allServerEvidence | Where-Object Status -eq 'Succeeded')
-        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $serverGroup.Server -Artifacts $allServerEvidence -Requirements $requirements)
+        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $serverGroup.Server -Artifacts $allServerEvidence `
+                -Requirements $requirements -PackageRoot $verified.PackageRoot)
         $observedCount = $serverEvidence.Count
         foreach ($rule in @($ruleDocument.Rules)) {
-            $passed = switch ([string]$rule.Operator) {
-                'EvidenceKindPresent' { [string]$rule.Value -in $observedKinds }
-                'EvidenceCountAtLeast' { $observedCount -ge [int]$rule.Value }
+            $evaluation = if ([string]$rule.Operator -in @('EvidenceKindPresent', 'EvidenceCountAtLeast')) {
+                $passed = if ($rule.Operator -eq 'EvidenceKindPresent') { [string]$rule.Value -in $observedKinds } else { $observedCount -ge [int]$rule.Value }
+                [pscustomobject]@{
+                    Passed = $passed; Applicability = 'Applicable'; AssessmentStatus = 'Evaluated'
+                    Observed = if ($rule.Operator -eq 'EvidenceKindPresent') { [string[]]$observedKinds } else { $observedCount }
+                    Expected = $rule.Value; EvidenceIds = @($serverEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
+                    ReasonCode = if ($passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
+                }
             }
+            else {
+                Invoke-SsasHealthTypedRule -Rule $rule -EntitySet $entitySetsByServer[$serverId] `
+                    -Server $serverGroup.Server -EntitySetsByServer $entitySetsByServer -FieldCatalog $fieldCatalog
+            }
+            $passed = $evaluation.Passed
             $result = [pscustomobject]@{
                 ServerId    = $serverId
                 InstanceId  = [string]$serverGroup.Server.InstanceId
                 RuleId      = [string]$rule.RuleId
                 Title       = [string]$rule.Title
                 Severity    = [string]$rule.Severity
-                Passed      = [bool]$passed
+                RuleClass   = [string]$rule.RuleClass
+                HardTrigger = [bool]$rule.HardTrigger
+                Hypothesis  = [bool]$rule.Hypothesis
+                EvidenceGap = [string]$rule.EvidenceGap
+                Passed      = $passed
+                Category    = if ($rule.Category) { [string]$rule.Category } else { 'EvidenceQuality' }
+                Entity = $rule.Entity
+                Field = $rule.Field
+                DenominatorField = $rule.DenominatorField
+                Filter = $rule.Filter
+                Aggregate = $rule.Aggregate
+                Platforms = $rule.Platforms
+                RequiredEntity = $rule.RequiredEntity
+                MinimumPeers = $rule.MinimumPeers
+                Applicability = [string]$evaluation.Applicability
+                AssessmentStatus = [string]$evaluation.AssessmentStatus
                 Operator    = [string]$rule.Operator
-                Expected    = $rule.Value
-                Observed    = $observedCount
-                EvidenceIds = @($serverEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
-                EvidenceAssociation = if ($serverEvidence.Count -eq 0) {
+                Expected    = $evaluation.Expected
+                Observed    = $evaluation.Observed
+                EvidenceIds = @($evaluation.EvidenceIds)
+                EvidenceAssociation = if (@($evaluation.EvidenceIds).Count -eq 0) {
                     'ServerBoundMissingEvidence'
                 }
                 else {
                     'VerifiedSameServerEvidence'
                 }
-                ReasonCode  = if ($passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
+                ReasonCode  = [string]$evaluation.ReasonCode
                 FindingDescription = if ($rule.ContainsKey('FindingDescription')) { [string]$rule.FindingDescription } else { $null }
+                Impact = Get-SsasHealthRuleImpactText -Rule $rule
                 RecommendationText = if ($rule.ContainsKey('RecommendationText')) { [string]$rule.RecommendationText } else { $null }
-            }
-            if ($rule.Operator -eq 'EvidenceKindPresent') {
-                $result.Observed = [string[]]$observedKinds
+                ValidationMethod = Get-SsasHealthRuleValidationMethodText -Rule $rule
             }
             $result
         }
     }
 
     $output = [ordered]@{
-        RuleResultSchemaVersion = '1.1.0'
+        RuleResultSchemaVersion = '2.0.0'
         RunId                   = [string]$canonical.RunId
         Results                 = @($results)
     }
+    Write-SsasHealthExecutionProgress -Operation $operation -Completed $evaluatedServers -Total $serverPartitions.Count -Unit Servers -Force
     $outputJson = ConvertTo-Json -InputObject $output -Depth 100
     $ruleResultsSchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/rule-results.schema.json'
     try {

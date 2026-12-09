@@ -31,6 +31,15 @@ function Invoke-SsasHealthEstateBaseline {
     .PARAMETER Resume
     Resumes a prior estate run after validating its state and inputs.
 
+    .PARAMETER SqlAgentHistoryStartDate
+    Optional inclusive SQL Server-local history start date in yyyy-MM-dd format.
+
+    .PARAMETER SqlAgentHistoryEndDate
+    Optional inclusive SQL Server-local history end date; supply with the start date.
+
+    .PARAMETER SqlAgentHistoryMaximumRows
+    Maximum SQL Agent history rows persisted per targeted server, from 1 through 10000.
+
     .PARAMETER ApproveXEventCapture
     Explicitly opts into temporary metadata-only captures for each SSAS and SQL Server target.
 
@@ -51,6 +60,14 @@ function Invoke-SsasHealthEstateBaseline {
 
     .PARAMETER CancellationToken
     Optional token observed between estate servers and Azure requests.
+
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside PackageRoot that receives execution.json and
+    execution-events.jsonl. These files name real servers, so they are never part of the package.
+    Resuming with the same RunId appends a new attempt and keeps earlier attempts.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent workflow; omit when invoking the command directly.
 
     .EXAMPLE
     Invoke-SsasHealthEstateBaseline -InventoryPath .\estate.csv -RunId assessment-001 -PackageRoot .\out\assessment-001 -RulesPath .\config\rules\baseline.json -WhatIf
@@ -73,6 +90,12 @@ function Invoke-SsasHealthEstateBaseline {
         [System.Management.Automation.PSCredential] $SSASCredential,
         [System.Management.Automation.PSCredential] $WindowsCredential,
         [System.Management.Automation.PSCredential] $SqlAgentCredential,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryStartDate,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryEndDate,
+        [ValidateRange(1, 10000)]
+        [int] $SqlAgentHistoryMaximumRows = 5000,
         [switch] $ApproveXEventCapture,
         [ValidateRange(1, 300)]
         [int] $XEventDurationSeconds = 30,
@@ -81,8 +104,23 @@ function Invoke-SsasHealthEstateBaseline {
         [System.Security.SecureString] $AzureAccessToken,
         [DateTimeOffset] $AzureMetricsStartUtc = [DateTimeOffset]::UtcNow.AddHours(-1),
         [DateTimeOffset] $AzureMetricsEndUtc = [DateTimeOffset]::UtcNow,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Workflow.Estate'
+        Name = 'Estate assessment workflow'
+        NodeType = 'Workflow'
+        WorkflowType = 'Estate'
+        IgnoreResultStatus = $true
+        RunIdParameter = 'RunId'
+        ResumeParameter = 'Resume'
+        EvidenceRootParameter = 'PackageRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $inventoryFullPath = Get-SsasHealthFullPath -Path $InventoryPath
     $rulesFullPath = Get-SsasHealthFullPath -Path $RulesPath
@@ -96,6 +134,7 @@ function Invoke-SsasHealthEstateBaseline {
     }
 
     $inventory = Read-SsasHealthInventory -Path $inventoryFullPath
+    $assessmentContextHash = Get-SsasHealthAssessmentContextSha256 -Inventory $inventory
     $inventoryColumns = @($inventory[0].PSObject.Properties.Name)
     foreach ($requiredColumn in @('HostName', 'SSASInstance')) {
         if ($requiredColumn -notin $inventoryColumns) {
@@ -115,6 +154,15 @@ function Invoke-SsasHealthEstateBaseline {
         @($inventory | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.SqlAgentServer) }).Count -eq 0) {
         throw [System.ArgumentException]::new('SqlAgentCredential requires at least one explicit SqlAgentServer inventory value.')
     }
+    $historySettingsProvided = $PSBoundParameters.ContainsKey('SqlAgentHistoryStartDate') -or
+        $PSBoundParameters.ContainsKey('SqlAgentHistoryEndDate') -or
+        $PSBoundParameters.ContainsKey('SqlAgentHistoryMaximumRows')
+    $hasSqlAgentTarget = @($inventory | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_.SqlAgentServer) }).Count -gt 0
+    if ($historySettingsProvided -and -not $hasSqlAgentTarget) {
+        throw [System.ArgumentException]::new('SQL Agent history options require at least one explicit SqlAgentServer inventory value.')
+    }
+    $null = Resolve-SsasHealthSqlAgentHistoryWindow -StartDate $SqlAgentHistoryStartDate -EndDate $SqlAgentHistoryEndDate `
+        -MaximumRows $SqlAgentHistoryMaximumRows
     if ($ApproveXEventCapture -and
         @($inventory | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.SqlAgentServer) }).Count -gt 0) {
         throw [System.ArgumentException]::new('XEvents capture requires a non-empty SqlAgentServer target for every estate inventory row.')
@@ -186,6 +234,11 @@ function Invoke-SsasHealthEstateBaseline {
             throw [System.IO.InvalidDataException]::new('Estate resume state does not match its schema.')
         }
         $state = Read-SsasHealthJson -Path $statePath
+        $hasStateContextHash = $state.Contains('AssessmentContextSha256')
+        if ($hasStateContextHash -and
+            [string]$state.AssessmentContextSha256 -cne [string]$assessmentContextHash) {
+            throw [System.IO.InvalidDataException]::new('Resume assessment context differs from the checkpointed run.')
+        }
         $packageInventory = Read-SsasHealthInventory -Path $packageInventoryPath
         $packageInventoryColumns = @($packageInventory[0].PSObject.Properties.Name)
         if (@($packageInventoryColumns | Where-Object { $_ -notin @('ServerId', 'InstanceId', 'Platform') }).Count -gt 0) {
@@ -217,6 +270,12 @@ function Invoke-SsasHealthEstateBaseline {
         $packagePath = Join-Path $root 'package.json'
         $manifestPath = Join-Path $root 'manifest.json'
         $package = Read-SsasHealthJson -Path $packagePath
+        $hasPackageContextHash = $package.Contains('AssessmentContextSha256')
+        if ($hasPackageContextHash -ne $hasStateContextHash -or
+            ($hasPackageContextHash -and
+                [string]$package.AssessmentContextSha256 -cne [string]$assessmentContextHash)) {
+            throw [System.IO.InvalidDataException]::new('Resume assessment context differs from package metadata.')
+        }
         $packageSchema = Join-Path $PSScriptRoot '../../../schemas/raw/package.schema.json'
         $stagingPackageSchema = Join-Path $PSScriptRoot '../../../schemas/raw/estate-staging-package.schema.json'
         if ([string]$package.RunId -cne $RunId -or [string]$package.CollectionMode -cne 'Direct') {
@@ -307,6 +366,7 @@ function Invoke-SsasHealthEstateBaseline {
                     RunId = $RunId
                     CollectionMode = 'Direct'
                     CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
+                    AssessmentContextSha256 = $assessmentContextHash
                 }) -Path (Join-Path $root 'package.json')
             $stateServers = foreach ($server in $inventory) {
                 [ordered]@{
@@ -325,6 +385,7 @@ function Invoke-SsasHealthEstateBaseline {
                 InventorySha256 = $inventoryHash
                 PackageInventorySha256 = $packageInventoryHash
                 RulesSha256 = $rulesHash
+                AssessmentContextSha256 = $assessmentContextHash
                 Status = 'Running'
                 CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
                 UpdatedAtUtc = [DateTime]::UtcNow.ToString('o')
@@ -334,17 +395,33 @@ function Invoke-SsasHealthEstateBaseline {
         }
 
         $serverSummaries = [System.Collections.Generic.List[object]]::new()
+        # Register every server as Pending so unfinished work stays visible; unrun nodes are closed with the workflow.
+        $serverNodes = @{}
+        if ($operation) {
+            foreach ($server in $inventory) {
+                $serverNodes[[string]$server.ServerId] = Enter-SsasHealthExecutionOperation -TrackingScope $operation -NodeType ServerScope `
+                    -OperationCode 'Server.Scope' -Name 'Server scope' -ServerId ([string]$server.ServerId) `
+                    -InstanceId ([string]$instanceIdByServer[[string]$server.ServerId]) `
+                    -Target (ConvertTo-SsasHealthExecutionTarget -HostName ([string]$server.HostName) -SsasInstance ([string]$server.SSASInstance) -SqlInstance ([string]$server.SqlAgentServer)) `
+                    -Association (Get-SsasHealthExecutionAssociation -Operation $operation -ServerId ([string]$server.ServerId)) -Pending
+            }
+        }
         foreach ($server in $inventory) {
             $CancellationToken.ThrowIfCancellationRequested()
+            $serverNode = $serverNodes[[string]$server.ServerId]
+            Enter-SsasHealthExecutionPendingOperation -Operation $serverNode
             $entry = $state.Servers | Where-Object ServerId -eq $server.ServerId | Select-Object -First 1
             if (-not $entry) {
                 throw [System.IO.InvalidDataException]::new("Resume checkpoint is missing server '$($server.ServerId)'.")
             }
             $serverPath = Join-Path $root "runs/$RunId/$($server.ServerId)"
             if ([string]$entry.Status -eq 'Succeeded') {
+                $verifyAction = Enter-SsasHealthExecutionOperation -TrackingScope $serverNode -OperationCode 'Verify.Artifacts' -Name 'Verify collected artifacts'
                 Assert-SsasHealthEstateServerArtifactSnapshot `
                     -PackageRoot $root -RunId $RunId -ServerId ([string]$server.ServerId) `
                     -ExpectedArtifacts @($entry.Artifacts)
+                Complete-SsasHealthExecutionOperation -Operation $verifyAction -Status Succeeded
+                Complete-SsasHealthExecutionOperation -Operation $serverNode -Status Skipped -StatusReasonCode ResumedVerifiedSuccess
                 $serverSummaries.Add([pscustomobject]@{
                         ServerId = [string]$server.ServerId
                         Status = 'Succeeded'
@@ -414,6 +491,7 @@ function Invoke-SsasHealthEstateBaseline {
             Write-SsasHealthEstateResumeState -State $state -PackageRoot $root
 
             $collection = $null
+            $collectionError = $null
             try {
                 $collectorParameters = @{
                     Server = [string]$server.SSASInstance
@@ -451,9 +529,20 @@ function Invoke-SsasHealthEstateBaseline {
                 }
                 if (-not [string]::IsNullOrWhiteSpace([string]$server.SqlAgentServer)) {
                     $collectorParameters.SqlAgentServer = [string]$server.SqlAgentServer
+                    $collectorParameters.SqlAgentHistoryMaximumRows = $SqlAgentHistoryMaximumRows
+                    if (-not [string]::IsNullOrWhiteSpace([string]$server.SqlAgentTimeZoneId)) {
+                        $collectorParameters.SqlAgentTimeZoneId = [string]$server.SqlAgentTimeZoneId
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($SqlAgentHistoryStartDate)) {
+                        $collectorParameters.SqlAgentHistoryStartDate = $SqlAgentHistoryStartDate
+                        $collectorParameters.SqlAgentHistoryEndDate = $SqlAgentHistoryEndDate
+                    }
                     if ($null -ne $SqlAgentCredential) {
                         $collectorParameters.SqlAgentCredential = $SqlAgentCredential
                     }
+                }
+                if ($serverNode) {
+                    $collectorParameters.TrackingScope = $serverNode
                 }
                 $collection = Invoke-SsasHealthDirectCollectorSet @collectorParameters
                 $entry.Status = [string]$collection.Status
@@ -475,12 +564,29 @@ function Invoke-SsasHealthEstateBaseline {
                 $entry.Status = 'Failed'
                 $entry.EndedAtUtc = [DateTime]::UtcNow.ToString('o')
                 $entry.ErrorCode = $_.Exception.GetType().FullName
+                # The server stays open for verification; its unfinished collection nodes fail with this error.
+                $collectionError = $_
+                if ($serverNode) {
+                    Close-SsasHealthExecutionDescendant -Context $serverNode.Context -NodeId $serverNode.NodeId `
+                        -Outcome (Get-SsasHealthExecutionFailure -ErrorRecord $collectionError)
+                }
             }
+            $verifyAction = Enter-SsasHealthExecutionOperation -TrackingScope $serverNode -OperationCode 'Verify.Artifacts' -Name 'Verify collected artifacts'
+            $snapshotStep = Enter-SsasHealthExecutionOperation -TrackingScope $verifyAction -OperationCode 'Verify.ArtifactHashes' -Name 'Snapshot artifact hashes'
             $entry.Artifacts = @(Get-SsasHealthEstateServerArtifactSnapshot -PackageRoot $root -RunId $RunId -ServerId ([string]$server.ServerId))
+            Write-SsasHealthExecutionProgress -Operation $snapshotStep -Completed @($entry.Artifacts).Count -Total @($entry.Artifacts).Count -Unit Artifacts -Force
+            Complete-SsasHealthExecutionOperation -Operation $snapshotStep -Status Succeeded
+            Complete-SsasHealthExecutionOperation -Operation $verifyAction -Status Succeeded
             if ([string]$entry.Status -eq 'Succeeded' -and @($entry.Artifacts).Count -eq 0) {
                 throw [System.IO.InvalidDataException]::new("Successful server '$($server.ServerId)' produced no evidence artifacts.")
             }
             Write-SsasHealthEstateResumeState -State $state -PackageRoot $root
+            if ($collectionError) {
+                Write-SsasHealthExecutionFailure -Operation $serverNode -ErrorRecord $collectionError
+            }
+            else {
+                Complete-SsasHealthExecutionOperation -Operation $serverNode
+            }
             $serverSummaries.Add([pscustomobject]@{
                     ServerId = [string]$server.ServerId
                     Status = [string]$entry.Status
@@ -490,12 +596,23 @@ function Invoke-SsasHealthEstateBaseline {
                 })
         }
 
-        $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode Direct -Confirm:$false
+        $sealAction = Enter-SsasHealthExecutionOperation -TrackingScope $operation -NodeType Action `
+            -OperationCode 'Package.Seal' -Name 'Seal and verify evidence package'
+        $sealScope = if ($sealAction) { @{ TrackingScope = $sealAction } } else { @{} }
+        $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode Direct -Confirm:$false @sealScope
+        Complete-SsasHealthExecutionOperation -Operation $sealAction
         try {
             if ((Get-SsasHealthSha256 -Path $rulesFullPath) -cne $rulesHash) {
                 throw [System.IO.InvalidDataException]::new('Rules file changed while the estate was being collected.')
             }
-            $assessment = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath $rulesFullPath
+            $nested = @{}
+            if ($operation) {
+                $nested.TrackingScope = $operation
+            }
+            if (-not [string]::IsNullOrWhiteSpace($assessmentContextHash)) {
+                $nested.AssessmentContextPath = $inventoryFullPath
+            }
+            $assessment = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath $rulesFullPath @nested
         }
         catch {
             $state.Status = 'Failed'

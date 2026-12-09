@@ -16,6 +16,34 @@ function Test-SsasHealthAzureVmResourceId {
     $match.Success -and [guid]::TryParse($match.Groups['SubscriptionId'].Value, [ref]$subscriptionGuid)
 }
 
+function Test-SsasHealthAzureNetworkInterfaceResourceId {
+    # Accept only same-subscription NIC references returned by the selected VM.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $ResourceId,
+        [Parameter(Mandatory)]
+        [ValidateNotNullOrEmpty()]
+        [string] $ParentVmResourceId
+    )
+
+    $vmMatch = [regex]::Match(
+        $ParentVmResourceId,
+        '^/subscriptions/(?<SubscriptionId>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/',
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )
+    $nicMatch = [regex]::Match(
+        $ResourceId,
+        '^/subscriptions/(?<SubscriptionId>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/resourceGroups/(?<ResourceGroup>[A-Za-z0-9._()\-]{1,90})/providers/Microsoft\.Network/networkInterfaces/(?<Name>[A-Za-z0-9._-]{1,80})$',
+        [System.Text.RegularExpressions.RegexOptions]::IgnoreCase
+    )
+    $subscriptionGuid = [guid]::Empty
+    $vmMatch.Success -and $nicMatch.Success -and
+    [guid]::TryParse($vmMatch.Groups['SubscriptionId'].Value, [ref]$subscriptionGuid) -and
+    $nicMatch.Groups['SubscriptionId'].Value -ieq $vmMatch.Groups['SubscriptionId'].Value
+}
+
 function Test-SsasHealthAzureMetricsWindow {
     # Reject reversed, future-skewed, or overlong windows; callers decide how to surface false.
     [CmdletBinding()]
@@ -46,7 +74,7 @@ function Assert-SsasHealthAzureEvidencePayload {
         [Parameter(Mandatory)]
         [System.Collections.IDictionary] $Evidence,
         [Parameter(Mandatory)]
-        [ValidateSet('vm-inventory.json', 'monitor-metrics.json')]
+        [ValidateSet('vm-inventory.json', 'monitor-metrics.json', 'disks.json', 'network.json', 'extensions.json')]
         [string] $FileName
     )
 
@@ -63,6 +91,70 @@ function Assert-SsasHealthAzureEvidencePayload {
             ($Evidence.Status -eq 'Partial' -and (-not $hasMissingValue -or $null -ne $Evidence.ErrorCode)) -or
             ($Evidence.Status -eq 'Failed' -and [string]::IsNullOrWhiteSpace([string]$Evidence.ErrorCode))) {
             throw [System.IO.InvalidDataException]::new('Azure VM evidence status does not match its required values and error state.')
+        }
+        return
+    }
+
+    if ($FileName -eq 'disks.json') {
+        $disks = @($Evidence.Disks)
+        $diskAliases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $osDiskCount = 0
+        foreach ($disk in $disks) {
+            if (-not $diskAliases.Add([string]$disk.DiskAlias)) {
+                throw [System.IO.InvalidDataException]::new('Azure disk evidence contains duplicate aliases.')
+            }
+            if ([string]$disk.Role -eq 'OperatingSystem') {
+                $osDiskCount++
+                if ($null -ne $disk.Lun) {
+                    throw [System.IO.InvalidDataException]::new('Azure OS disk evidence must not contain a LUN.')
+                }
+            }
+            elseif ($null -eq $disk.Lun) {
+                throw [System.IO.InvalidDataException]::new('Azure data disk evidence requires a LUN.')
+            }
+        }
+        if (($Evidence.Status -eq 'Succeeded' -and ($disks.Count -eq 0 -or $osDiskCount -ne 1 -or $null -ne $Evidence.ErrorCode)) -or
+            ($Evidence.Status -eq 'Failed' -and ($disks.Count -gt 0 -or [string]::IsNullOrWhiteSpace([string]$Evidence.ErrorCode)))) {
+            throw [System.IO.InvalidDataException]::new('Azure disk evidence status does not match its projected disk set and error state.')
+        }
+        return
+    }
+
+    if ($FileName -eq 'network.json') {
+        $interfaces = @($Evidence.Interfaces)
+        $failures = @($Evidence.Failures)
+        $aliases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($interface in $interfaces) {
+            if (-not $aliases.Add([string]$interface.InterfaceAlias) -or [string]$interface.Status -cne 'Succeeded') {
+                throw [System.IO.InvalidDataException]::new('Azure network evidence contains duplicate aliases or an invalid interface status.')
+            }
+        }
+        foreach ($failure in $failures) {
+            if (-not $aliases.Add([string]$failure.InterfaceAlias)) {
+                throw [System.IO.InvalidDataException]::new('Azure network evidence contains duplicate interface outcomes.')
+            }
+        }
+        if (($Evidence.Status -eq 'Succeeded' -and ($interfaces.Count -eq 0 -or $failures.Count -gt 0 -or $null -ne $Evidence.ErrorCode)) -or
+            ($Evidence.Status -eq 'Partial' -and ($interfaces.Count -eq 0 -or $failures.Count -eq 0 -or $null -ne $Evidence.ErrorCode)) -or
+            ($Evidence.Status -eq 'Failed' -and
+                ([string]::IsNullOrWhiteSpace([string]$Evidence.ErrorCode) -or
+                    ($interfaces.Count -gt 0 -and $failures.Count -eq 0)))) {
+            throw [System.IO.InvalidDataException]::new('Azure network evidence status does not match its interface outcomes and error state.')
+        }
+        return
+    }
+
+    if ($FileName -eq 'extensions.json') {
+        $extensions = @($Evidence.Extensions)
+        $extensionAliases = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($extension in $extensions) {
+            if (-not $extensionAliases.Add([string]$extension.ExtensionAlias)) {
+                throw [System.IO.InvalidDataException]::new('Azure extension evidence contains duplicate aliases.')
+            }
+        }
+        if (($Evidence.Status -eq 'Succeeded' -and $null -ne $Evidence.ErrorCode) -or
+            ($Evidence.Status -eq 'Failed' -and ($extensions.Count -gt 0 -or [string]::IsNullOrWhiteSpace([string]$Evidence.ErrorCode)))) {
+            throw [System.IO.InvalidDataException]::new('Azure extension evidence status does not match its extension set and error state.')
         }
         return
     }

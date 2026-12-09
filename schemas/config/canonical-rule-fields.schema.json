@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["SchemaVersion", "Fields"],
+  "additionalProperties": false,
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "Fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["Entity", "Path", "ValueType"],
+        "additionalProperties": false,
+        "properties": {
+          "Entity": { "enum": ["Server", "Platform", "Instance", "Database", "Model", "Configuration", "Processing", "Session", "Command", "LockAndWait", "PerformanceSample", "AzureMetric", "XEvent", "SqlAgentExecution"] },
+          "Path": { "type": "string", "pattern": "^Attributes\\.[A-Za-z0-9_.\\[\\]]+$" },
+          "ValueType": { "enum": ["String", "Number", "Boolean"] }
+        }
+      }
+    }
+  }
+}

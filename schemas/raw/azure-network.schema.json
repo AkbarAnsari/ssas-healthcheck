@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/azure-network.schema.json",
+  "title": "Minimized Azure VM network configuration evidence",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "CaptureId",
+    "EvidenceKind",
+    "CapturedAtUtc",
+    "Status",
+    "Interfaces",
+    "Failures",
+    "ErrorCode"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "pattern": "^instance-[0-9]{4,6}$" },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "EvidenceKind": { "const": "azure" },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "Interfaces": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": [
+          "InterfaceAlias",
+          "Primary",
+          "AcceleratedNetworkingEnabled",
+          "IpForwardingEnabled",
+          "SubnetConfigured",
+          "PublicIpConfigured",
+          "NetworkSecurityGroupConfigured",
+          "Status"
+        ],
+        "properties": {
+          "InterfaceAlias": { "type": "string", "pattern": "^nic-[0-9]{3}$" },
+          "Primary": { "type": ["boolean", "null"] },
+          "AcceleratedNetworkingEnabled": { "type": ["boolean", "null"] },
+          "IpForwardingEnabled": { "type": ["boolean", "null"] },
+          "SubnetConfigured": { "type": "boolean" },
+          "PublicIpConfigured": { "type": "boolean" },
+          "NetworkSecurityGroupConfigured": { "type": "boolean" },
+          "Status": { "const": "Succeeded" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Failures": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "required": ["InterfaceAlias", "ErrorCode"],
+        "properties": {
+          "InterfaceAlias": { "type": "string", "pattern": "^nic-[0-9]{3}$" },
+          "ErrorCode": { "type": "string", "minLength": 1, "maxLength": 256 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ErrorCode": { "type": ["string", "null"], "maxLength": 256 }
+  },
+  "additionalProperties": false
+}

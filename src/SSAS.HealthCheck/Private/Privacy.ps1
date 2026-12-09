@@ -15,7 +15,7 @@ function Get-SsasHealthPrivacyPolicy {
         throw [System.IO.InvalidDataException]::new('Privacy policy does not match its schema.')
     }
     $policy = Read-SsasHealthJson -Path $policyPath
-    if ([string]$policy.PolicyVersion -cne '1.1.0') {
+    if ([string]$policy.PolicyVersion -cne '1.2.0') {
         throw [System.IO.InvalidDataException]::new('Unsupported privacy policy version.')
     }
     if (@($policy.ContentDetectors | Group-Object Id | Where-Object Count -ne 1).Count -gt 0) {
@@ -49,6 +49,10 @@ function Get-SsasHealthPrivacyPolicy {
     if (@($allowlists.Rowsets | Group-Object Name | Where-Object Count -ne 1).Count -gt 0) {
         throw [System.IO.InvalidDataException]::new('Privacy allowlists cannot define a DMV rowset more than once.')
     }
+    if (@($policy.SsasConfigSettings | Group-Object Name | Where-Object Count -ne 1).Count -gt 0 -or
+        @($policy.SsasConfigPathProperties | Sort-Object -Unique).Count -ne @($policy.SsasConfigPathProperties).Count) {
+        throw [System.IO.InvalidDataException]::new('SSAS configuration privacy allowlists contain duplicate entries.')
+    }
     foreach ($rowset in @($allowlists.Rowsets)) {
         $allowedFields = @($rowset.AllowedFields | ForEach-Object { [string]$_ })
         $justifiedFields = if ($rowset.FieldJustifications -is [System.Collections.IDictionary]) {
@@ -81,6 +85,8 @@ function Get-SsasHealthPrivacyPolicy {
     $script:SsasHealthPrivacyPolicyBundle = [pscustomobject]@{
         Policy = $policy
         Allowlists = $allowlists
+        SsasConfigSettings = @($policy.SsasConfigSettings)
+        SsasConfigPathProperties = @($policy.SsasConfigPathProperties)
     }
     $script:SsasHealthPrivacyPolicyBundle
 }
@@ -449,12 +455,14 @@ function Assert-SsasHealthPrivacyEvidence {
     if ($normalized -match '^runs/' -and -not $isDmvRowsetArtifact -and -not $rawEvidenceSchema) {
         throw [System.IO.InvalidDataException]::new("Privacy validation rejected an unsupported evidence type at '$normalized'.")
     }
+    $maximumArtifactBytes = if ($rawEvidenceSchema -and
+        [System.IO.Path]::GetFileName($rawEvidenceSchema) -eq 'ssas-dmv-snapshots.schema.json') { 8MB } else { 16MB }
+    if ($item.Length -gt $maximumArtifactBytes) {
+        throw [System.IO.InvalidDataException]::new("Privacy validation rejected an oversized artifact: '$normalized'.")
+    }
     if ($rawEvidenceSchema -and [System.IO.Path]::GetExtension($Path) -ieq '.json' -and
         -not (Test-Json -LiteralPath $Path -SchemaFile $rawEvidenceSchema -ErrorAction Stop)) {
         throw [System.IO.InvalidDataException]::new("Privacy validation rejected schema-invalid evidence at '$normalized'.")
-    }
-    if ($item.Length -gt 16777216) {
-        throw [System.IO.InvalidDataException]::new("Privacy validation rejected an oversized artifact: '$normalized'.")
     }
 
     if ($normalized -eq 'inventory.csv') {
@@ -625,6 +633,59 @@ function Assert-SsasHealthPrivacyEvidence {
         if ($normalized -match '\.json$') {
             $document = Read-SsasHealthJson -Path $Path
             Assert-SsasHealthPrivacyObject -Value $document -Policy $policy -ArtifactPath $normalized -FieldPath '$'
+            if ($normalized -match '^runs/[^/]+/[^/]+/ssas/config/config-summary\.json$') {
+                $allowedSettings = @{}
+                foreach ($entry in @($bundle.SsasConfigSettings)) {
+                    $allowedSettings["$($entry.Category)|$($entry.Name)|$($entry.Unit)"] = $true
+                }
+                $seenSettings = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                foreach ($setting in @($document.Configuration.Settings)) {
+                    $settingKey = "$($setting.Category)|$($setting.Name)|$($setting.Unit)"
+                    if (-not $allowedSettings.ContainsKey($settingKey) -or
+                        -not $seenSettings.Add("$($setting.Category)|$($setting.Name)")) {
+                        throw [System.IO.InvalidDataException]::new('SSAS configuration evidence contains a non-allowlisted or duplicate setting.')
+                    }
+                }
+                $allowedDirectories = @{
+                    Data = 'dir-0001'
+                    Configuration = 'dir-0002'
+                    Log = 'dir-0003'
+                }
+                $seenDirectoryRoles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                foreach ($directory in @($document.Directories)) {
+                    if (-not $allowedDirectories.ContainsKey([string]$directory.Role) -or
+                        $allowedDirectories[[string]$directory.Role] -cne [string]$directory.Alias -or
+                        -not $seenDirectoryRoles.Add([string]$directory.Role)) {
+                        throw [System.IO.InvalidDataException]::new('SSAS configuration evidence contains an invalid directory alias.')
+                    }
+                }
+                $configurationStatus = [string]$document.Configuration.Status
+                $logStatus = [string]$document.Log.Status
+                $expectedStatus = if ($configurationStatus -eq 'Failed' -and $logStatus -eq 'Failed') {
+                    'Failed'
+                }
+                elseif ($configurationStatus -eq 'Failed' -or $logStatus -eq 'Failed') {
+                    'Partial'
+                }
+                elseif ($configurationStatus -eq 'NotApplicable' -and $logStatus -eq 'NotApplicable') {
+                    'NotApplicable'
+                }
+                elseif ($configurationStatus -ne 'Succeeded' -or $logStatus -ne 'Succeeded') {
+                    'Partial'
+                }
+                else {
+                    'Succeeded'
+                }
+                if ([string]$document.Status -cne $expectedStatus -or
+                    (($configurationStatus -eq 'Succeeded') -and $null -ne $document.Configuration.ErrorCode) -or
+                    (($logStatus -eq 'Succeeded') -and $null -ne $document.Log.ErrorCode)) {
+                    throw [System.IO.InvalidDataException]::new('SSAS configuration evidence status contradicts its component outcomes.')
+                }
+                $pseudonymizationApplied = @($document.Directories).Count -gt 0
+                if ($pseudonymizationApplied) {
+                    $privacyReasonCodes.Add('DirectoryRolesAliased')
+                }
+            }
             if ($normalized -match '(?i)/jobs/sql-agent\.json$') {
                 $jobAliases = @($document.Jobs) + @($document.Schedules) + @($document.LatestHistory) |
                     Where-Object { [string]$_.JobAlias -match '^job-[0-9]{4,6}$' }

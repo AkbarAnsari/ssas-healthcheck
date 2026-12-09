@@ -1,0 +1,75 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Collectors": [
+    {
+      "Collector": "Get-SsasHealthSSASDmvEvidence",
+      "SupportedPlatforms": ["OnPremises", "AzureVM", "AzureAnalysisServices"],
+      "Capability": "DmvAccess",
+      "RequiredPermissions": ["XmlaRead"],
+      "RequiredDependencies": ["Invoke-ASCmd"],
+      "RequiredConfiguration": ["Server"],
+      "CapabilityPrerequisites": ["XmlaConnectivity"],
+      "OutputSchema": "ssas-dmv-snapshots.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthWindowsHostEvidence",
+      "SupportedPlatforms": ["OnPremises", "AzureVM"],
+      "Capability": "WindowsHost",
+      "RequiredPermissions": ["WindowsHostRead"],
+      "RequiredDependencies": ["CimCmdlets"],
+      "RequiredConfiguration": ["ComputerName"],
+      "CapabilityPrerequisites": [],
+      "OutputSchema": "windows-host-config.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthSSASConfigEvidence",
+      "SupportedPlatforms": ["OnPremises", "AzureVM"],
+      "Capability": "LocalConfiguration",
+      "RequiredPermissions": ["SSASConfigurationRead"],
+      "RequiredDependencies": [],
+      "RequiredConfiguration": ["ComputerName"],
+      "CapabilityPrerequisites": ["WindowsHost"],
+      "OutputSchema": "ssas-config-evidence.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthWindowsPerfCounterEvidence",
+      "SupportedPlatforms": ["OnPremises", "AzureVM"],
+      "Capability": "PerformanceCounters",
+      "RequiredPermissions": ["PerformanceMonitor"],
+      "RequiredDependencies": ["Get-Counter"],
+      "RequiredConfiguration": ["ComputerName"],
+      "CapabilityPrerequisites": ["WindowsHost"],
+      "OutputSchema": "windows-perf-counters.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthSqlAgentEvidence",
+      "SupportedPlatforms": ["OnPremises", "AzureVM"],
+      "Capability": "SqlAgentHistory",
+      "RequiredPermissions": ["SqlRead"],
+      "RequiredDependencies": ["Invoke-Sqlcmd"],
+      "RequiredConfiguration": ["SqlAgentServer"],
+      "CapabilityPrerequisites": [],
+      "OutputSchema": "sql-agent-evidence.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthAzureVMEvidence",
+      "SupportedPlatforms": ["AzureVM"],
+      "Capability": "AzureResourceMetadata",
+      "RequiredPermissions": ["Microsoft.Compute/virtualMachines/read"],
+      "RequiredDependencies": ["AzureManagementToken"],
+      "RequiredConfiguration": ["AzureResourceId"],
+      "CapabilityPrerequisites": ["AzureMonitorMetrics"],
+      "OutputSchema": "azure-disks.schema.json"
+    },
+    {
+      "Collector": "Get-SsasHealthAASAzureEvidence",
+      "SupportedPlatforms": ["AzureAnalysisServices"],
+      "Capability": "AzureResourceMetadata",
+      "RequiredPermissions": ["Microsoft.AnalysisServices/servers/read"],
+      "RequiredDependencies": ["AzureManagementToken"],
+      "RequiredConfiguration": ["AzureResourceId"],
+      "CapabilityPrerequisites": ["AzureMonitorMetrics"],
+      "OutputSchema": "NotVerified"
+    }
+  ]
+}

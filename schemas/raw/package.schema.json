@@ -10,6 +10,7 @@
     "RunId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
     "ManifestSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "AssessmentContextSha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "CreatedAtUtc": { "type": "string", "format": "date-time" }
   },
   "additionalProperties": true

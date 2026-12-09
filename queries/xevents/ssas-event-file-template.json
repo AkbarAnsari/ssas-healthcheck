@@ -1,0 +1,34 @@
+{
+  "TemplateVersion": "1.0.0",
+  "TemplateId": "ssas-deep-dive-event-file",
+  "Engine": "SSAS",
+  "Target": "event_file",
+  "LiveEnabled": false,
+  "StartupAllowed": false,
+  "CandidateTraceClasses": {
+    "Command": { "Command Begin": 15, "Command End": 16 },
+    "Query": { "Query Begin": 9, "Query End": 10 },
+    "Resources": { "Resource Usage": 84 },
+    "Processing": { "Progress Report Begin": 5, "Progress Report End": 6, "Progress Report Current": 7, "Progress Report Error": 8 },
+    "JobGraph": { "Job Graph": 134 },
+    "Errors": { "Error": 17 },
+    "Locks": { "Deadlock": 50, "Lock Timeout": 51, "Lock Acquired": 52, "Lock Released": 53, "Lock Waiting": 54 }
+  },
+  "ExplicitActions": [],
+  "RawFieldSuppressionVerified": false,
+  "ProjectedEvidenceFields": ["EventName", "EventTimeUtc"],
+  "RawFilesInEvidence": false,
+  "IngestionAllowed": false,
+  "RequiredLimits": {
+    "MaximumDurationSeconds": 300,
+    "MaximumBytesPerFile": 8388608,
+    "MaximumRetainedFilesIncludingActive": 3,
+    "MaximumTotalRetainedBytes": 25165824
+  },
+  "LivePrerequisites": [
+    "VerifyBuildSpecificEventNamesAndImplicitFields",
+    "VerifyNativeRolloverAndEnforceStorageCaps",
+    "ApproveServerSideIsolationAclAndRetention",
+    "VerifyOwnedTraceCleanupAndTimeoutRecovery"
+  ]
+}

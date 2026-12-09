@@ -27,6 +27,12 @@ function Get-SsasHealthSSASXEventEvidence {
 
     .PARAMETER CancellationToken
     Optional token observed during the capture wait.
+
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
     #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(
@@ -49,8 +55,24 @@ function Get-SsasHealthSSASXEventEvidence {
         [switch] $ApproveXEventCapture,
         [ValidateRange(1, 300)]
         [int] $DurationSeconds = 30,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.SsasXEvents'
+        Name = 'SSAS XEvents capture'
+        Placement = 'ServerCollection'
+        Mandatory = $false
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+        TargetParameters = @{ SsasInstance = 'Server' }
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $paths = Get-SsasHealthXEventCapturePath `
@@ -135,11 +157,18 @@ function Get-SsasHealthSSASXEventEvidence {
     $startedAtUtc = $null
     $endedAtUtc = $null
     $parsedCapture = $null
+    $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasXEvents.CreateTrace' -Name 'Create owned trace'
     try {
         $null = Invoke-ASCmd @invokeParameters -Query $createXmla
         $created = $true
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasXEvents.Capture' -Name 'Capture events'
         $startedAtUtc = [DateTime]::UtcNow.ToString('o')
+        Write-SsasHealthExecutionProgress -Operation $activeStep -Completed 0 -Total $DurationSeconds -Unit Seconds -Force
         Wait-SsasHealthXEventCaptureDuration -DurationSeconds $DurationSeconds -CancellationToken $CancellationToken
+        Write-SsasHealthExecutionProgress -Operation $activeStep -Completed $DurationSeconds -Total $DurationSeconds -Unit Seconds -Force
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasXEvents.ReadBuffer' -Name 'Read and parse ring buffer'
 
         $ringBufferQuery = "SELECT SESSION_NAME, EVENT_NAME, EVENT_CREATION_TIME FROM `$SYSTEM.DISCOVER_RING_BUFFERS WHERE SESSION_NAME = '$sessionName'"
         $response = Invoke-ASCmd @invokeParameters -Query $ringBufferQuery
@@ -147,18 +176,24 @@ function Get-SsasHealthSSASXEventEvidence {
             $response = @($response) -join [Environment]::NewLine
         }
         $parsedCapture = ConvertFrom-SsasHealthSSASXEventRow -Xml ([string]$response) -SessionName $sessionName
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = $null
     }
     catch {
         $operationError = $_
+        Write-SsasHealthExecutionFailure -Operation $activeStep -ErrorRecord $_
     }
     finally {
         if ($created) {
+            $cleanupStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasXEvents.DeleteTrace' -Name 'Delete owned trace'
             try {
                 $null = Invoke-ASCmd @invokeParameters -Query $deleteXmla
                 $endedAtUtc = [DateTime]::UtcNow.ToString('o')
+                Complete-SsasHealthExecutionOperation -Operation $cleanupStep -Status Succeeded
             }
             catch {
                 $cleanupError = $_
+                Write-SsasHealthExecutionFailure -Operation $cleanupStep -ErrorRecord $_
             }
         }
     }

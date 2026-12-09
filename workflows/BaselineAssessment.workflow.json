@@ -1,0 +1,27 @@
+{
+  "SchemaVersion": "2.0.0",
+  "WorkflowId": "BaselineAssessment",
+  "WorkflowName": "BaselineAssessment",
+  "WorkflowVersion": "2.0.0",
+  "Description": "Collect and assess an SSAS estate using the existing compatible baseline runner.",
+  "Parameters": {},
+  "Activities": [
+    {
+      "Id": "AssessEstate",
+      "Uses": "Activity.AssessEstate",
+      "DependsOn": [],
+      "DependencyMode": "AllSucceeded",
+      "Parameters": {},
+      "RequiredCapabilities": [],
+      "Mandatory": true,
+      "TimeoutSeconds": 1800,
+      "MaxAttempts": 1
+    }
+  ],
+  "Dependencies": [],
+  "ExecutionPolicy": { "Mode": "Sequential", "MaxParallelism": 1 },
+  "TimeoutPolicy": { "DefaultSeconds": 1800, "OnTimeout": "CooperativeStop" },
+  "RetryPolicy": { "MaxAttempts": 1, "BackoffSeconds": 0, "RetryOn": ["Transient"] },
+  "FailurePolicy": { "Mode": "Stop" },
+  "RequiredCapabilities": ["FileSystem", "WorkflowEngine"]
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["SchemaVersion", "JobId", "WorkflowName", "WorkflowNames", "JobType", "PackageRoot", "RulesPath", "InventoryPath", "RunId", "AssessmentContextPath", "CorrelationId"],
+  "additionalProperties": false,
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "JobId": { "type": "string", "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+    "WorkflowName": { "enum": ["BaselineAssessment", "BaselineAssessment.Offline", "BaselineAssessment.Offline.Verify"] },
+    "WorkflowNames": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["BaselineAssessment", "BaselineAssessment.Offline", "BaselineAssessment.Offline.Verify"] } },
+    "JobType": { "enum": ["Estate", "Offline"] },
+    "PackageRoot": { "type": "string", "minLength": 1 },
+    "RulesPath": { "type": "string", "minLength": 1 },
+    "InventoryPath": { "type": ["string", "null"] },
+    "RunId": { "type": ["string", "null"], "maxLength": 64 },
+    "AssessmentContextPath": { "type": ["string", "null"] },
+    "CorrelationId": { "type": "string", "format": "uuid" }
+  }
+}

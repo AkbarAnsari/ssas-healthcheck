@@ -10,6 +10,7 @@
     "InventorySha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "PackageInventorySha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "RulesSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "AssessmentContextSha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "Status": { "enum": ["Running", "Succeeded", "Partial", "Failed"] },
     "CreatedAtUtc": { "type": "string", "format": "date-time" },
     "UpdatedAtUtc": { "type": "string", "format": "date-time" },
@@ -31,7 +32,7 @@
               "type": "object",
               "required": ["Collector", "Status", "ErrorCode"],
               "properties": {
-                "Collector": { "enum": ["SSASDmv", "WindowsHost", "PerfMon", "DeepDivePerfMon", "SSASXEvents", "SqlServerXEvents", "SQLAgent", "AzureEvidence"] },
+                "Collector": { "enum": ["SSASDmv", "SSASConfig", "WindowsHost", "PerfMon", "DeepDivePerfMon", "SSASXEvents", "SqlServerXEvents", "SQLAgent", "AzureEvidence"] },
                 "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotApplicable"] },
                 "ErrorCode": { "type": ["string", "null"] }
               },

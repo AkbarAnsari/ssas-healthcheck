@@ -16,13 +16,13 @@
     "Collectors": {
       "type": "array",
       "minItems": 3,
-      "maxItems": 8,
+      "maxItems": 9,
       "items": {
         "type": "object",
         "required": ["Collector", "Status", "ErrorCode"],
         "properties": {
-          "Collector": { "enum": ["SSASDmv", "WindowsHost", "PerfMon", "DeepDivePerfMon", "SSASXEvents", "SqlServerXEvents", "SQLAgent", "AzureEvidence"] },
-          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotApplicable"] },
+          "Collector": { "enum": ["SSASDmv", "SSASConfig", "WindowsHost", "PerfMon", "DeepDivePerfMon", "SSASXEvents", "SqlServerXEvents", "SQLAgent", "AzureEvidence"] },
+          "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotApplicable", "NotVerified"] },
           "ErrorCode": { "type": ["string", "null"] }
         },
         "additionalProperties": false

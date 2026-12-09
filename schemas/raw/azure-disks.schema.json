@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/azure-disks.schema.json",
+  "title": "Minimized Azure VM disk configuration evidence",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "CaptureId",
+    "EvidenceKind",
+    "CapturedAtUtc",
+    "Status",
+    "Disks",
+    "ErrorCode"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "pattern": "^instance-[0-9]{4,6}$" },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "EvidenceKind": { "const": "azure" },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Failed"] },
+    "Disks": {
+      "type": "array",
+      "maxItems": 65,
+      "items": {
+        "type": "object",
+        "required": [
+          "DiskAlias",
+          "Role",
+          "Lun",
+          "Caching",
+          "DiskSizeGB",
+          "ManagedDisk",
+          "StorageAccountType",
+          "WriteAcceleratorEnabled",
+          "DiffDiskOption"
+        ],
+        "properties": {
+          "DiskAlias": { "type": "string", "pattern": "^disk-[0-9]{3}$" },
+          "Role": { "enum": ["OperatingSystem", "Data"] },
+          "Lun": { "type": ["integer", "null"], "minimum": 0, "maximum": 63 },
+          "Caching": { "enum": ["None", "ReadOnly", "ReadWrite", null] },
+          "DiskSizeGB": { "type": ["integer", "null"], "minimum": 1, "maximum": 65536 },
+          "ManagedDisk": { "type": ["boolean", "null"] },
+          "StorageAccountType": {
+            "enum": [
+              "Standard_LRS",
+              "StandardSSD_LRS",
+              "Premium_LRS",
+              "UltraSSD_LRS",
+              "Premium_ZRS",
+              "StandardSSD_ZRS",
+              "PremiumV2_LRS",
+              null
+            ]
+          },
+          "WriteAcceleratorEnabled": { "type": ["boolean", "null"] },
+          "DiffDiskOption": { "enum": ["Local", "None", null] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ErrorCode": { "type": ["string", "null"], "maxLength": 256 }
+  },
+  "additionalProperties": false
+}

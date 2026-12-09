@@ -24,6 +24,12 @@ function New-SsasHealthOfflineEvidencePackage {
     .PARAMETER InventoryPath
     Inventory CSV to include. Defaults to inventory.csv in PackageRoot.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     New-SsasHealthOfflineEvidencePackage -PackageRoot .\EvidencePack -RunId assessment-2026-01
     #>
@@ -35,8 +41,21 @@ function New-SsasHealthOfflineEvidencePackage {
         [Parameter(Mandatory)]
         [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
         [string] $RunId,
-        [string] $InventoryPath
+        [string] $InventoryPath,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Package.Create'
+        Name = 'Create offline evidence package'
+        Placement = 'PackageSeal'
+        EvidenceRootParameter = 'PackageRoot'
+        RunIdParameter = 'RunId'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
+    $nested = if ($operation) { @{ TrackingScope = $operation } } else { @{} }
 
     $root = Get-SsasHealthFullPath -Path $PackageRoot
     if (-not (Test-Path -LiteralPath $root -PathType Container)) {
@@ -170,8 +189,8 @@ function New-SsasHealthOfflineEvidencePackage {
         CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
     }
     Write-SsasHealthJson -InputObject $package -Path $packagePath
-    $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode OfflineExport -Confirm:$false
-    $verified = Import-SsasHealthOfflineEvidence -PackageRoot $root
+    $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode OfflineExport -Confirm:$false @nested
+    $verified = Import-SsasHealthOfflineEvidence -PackageRoot $root @nested
 
     [pscustomobject]@{
         Status = 'Succeeded'

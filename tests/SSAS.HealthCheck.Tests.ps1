@@ -3,6 +3,8 @@ BeforeAll {
     Import-Module $modulePath -Force
     $fixtureRoot = Join-Path $TestDrive 'EvidencePack'
     & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $fixtureRoot
+    $fixtureManifest = Get-Content -LiteralPath (Join-Path $fixtureRoot 'manifest.json') -Raw | ConvertFrom-Json
+    $expectedFixtureArtifactCount = @($fixtureManifest.Artifacts).Count
 
     function New-SyntheticZipArchive {
         param(
@@ -95,6 +97,31 @@ BeforeAll {
         $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
     }
 
+    function Set-SyntheticPropertiesRowset {
+        param(
+            [Parameter(Mandatory)]
+            [string] $ServerRoot,
+            [Parameter(Mandatory)]
+            [ValidateSet('Tabular', 'Multidimensional')]
+            [string] $ServerMode
+        )
+
+        $dmvPath = Join-Path $ServerRoot 'ssas/dmv'
+        $statusPath = Join-Path $dmvPath 'collector-status.json'
+        $status = Get-Content -LiteralPath $statusPath -Raw | ConvertFrom-Json -AsHashtable
+        $path = Join-Path $dmvPath 'DISCOVER_PROPERTIES.xml'
+        $xml = '<root><row><PropertyName>ProductVersion</PropertyName><Value>16.0.synthetic</Value></row>' +
+            "<row><PropertyName>ServerMode</PropertyName><Value>$ServerMode</Value></row></root>"
+        [System.IO.File]::WriteAllText($path, $xml, [System.Text.UTF8Encoding]::new($false))
+        $propertyResult = @($status.Rowsets | Where-Object Rowset -eq 'DISCOVER_PROPERTIES')
+        if ($propertyResult.Count -ne 1) {
+            throw 'Synthetic DMV status must contain exactly one DISCOVER_PROPERTIES result.'
+        }
+        $propertyResult[0].RowCount = 2
+        $propertyResult[0].Sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        $status | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $statusPath -Encoding utf8
+    }
+
     function Write-SyntheticHostConfig {
         param(
             [Parameter(Mandatory)]
@@ -175,7 +202,8 @@ BeforeAll {
         $endedAt = [DateTime]::UtcNow
         $samples = [System.Collections.Generic.List[object]]::new()
         $failures = [System.Collections.Generic.List[object]]::new()
-        $counters = foreach ($counter in $catalog.Counters) {
+        $counterDefinitions = @($catalog.Counters | Where-Object CounterGroup -eq 'Windows')
+        $counters = foreach ($counter in $counterDefinitions) {
             $failed = $FailProcessorCounter -and $counter.CounterId -eq 'processor-total'
             if ($failed) {
                 foreach ($sampleIndex in 0, 1) {
@@ -229,6 +257,8 @@ BeforeAll {
             CollectionMode = [string]$package.CollectionMode
             CaptureId = $captureId
             CollectorName = 'Get-SsasHealthWindowsDeepDivePerfMonEvidence'
+            CollectionMethod = 'Get-Counter'
+            CounterProfile = 'WindowsBaseline'
             StartedAtUtc = $startedAt.ToString('o')
             EndedAtUtc = $endedAt.ToString('o')
             RequestedDurationSeconds = 2
@@ -299,7 +329,7 @@ Describe 'Offline evidence package' {
 
         $result.Status | Should -Be 'Succeeded'
         $result.ExecutedContent | Should -BeFalse
-        $result.ArtifactCount | Should -Be 17
+        $result.ArtifactCount | Should -Be $expectedFixtureArtifactCount
         (Import-SsasHealthOfflineEvidence -PackageRoot $result.PackageRoot).Status | Should -Be 'Succeeded'
         $sidecarPath = Join-Path $result.QuarantinePath 'quarantine-status.json'
         Test-Json -LiteralPath $sidecarPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/archive-quarantine-status.schema.json') |
@@ -545,7 +575,7 @@ Describe 'Offline evidence package' {
         $result = Import-SsasHealthOfflineEvidence -PackageRoot $fixtureRoot
         $result.Status | Should -Be 'Succeeded'
         $result.ExecutedContent | Should -BeFalse
-        $result.ArtifactCount | Should -Be 17
+        $result.ArtifactCount | Should -Be $expectedFixtureArtifactCount
     }
 
     It 'rejects a package artifact whose hash no longer matches' {
@@ -931,6 +961,24 @@ Describe 'Offline evidence package' {
         $result.Status | Should -Be 'Succeeded'
         $result.Completeness | Should -Be 'Complete'
         Test-Path (Join-Path $completeRoot 'reports/assessment-review.html') | Should -BeTrue
+        $readinessPath = Join-Path $completeRoot 'reports/evidence-readiness.json'
+        Test-Json -LiteralPath $readinessPath `
+            -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/evidence-readiness.schema.json') |
+            Should -BeTrue
+        $readiness = Get-Content -LiteralPath $readinessPath -Raw | ConvertFrom-Json
+        $readiness.Status | Should -Be 'Complete'
+        @($readiness.Servers | Where-Object Status -ne 'Complete').Count | Should -Be 0
+        @($readiness.Servers.Capabilities | Where-Object Status -notin @('Complete', 'NotApplicable')).Count |
+            Should -Be 0
+        Test-Path (Join-Path $completeRoot 'reports/evidence-readiness.csv') | Should -BeTrue
+        Test-Path (Join-Path $completeRoot 'reports/evidence-readiness.html') | Should -BeTrue
+        $exceptionPath = Join-Path $completeRoot 'reports/exception-register.csv'
+        Test-Path $exceptionPath | Should -BeTrue
+        Test-Path (Join-Path $completeRoot 'reports/exception-register.html') | Should -BeTrue
+        (Get-Content -LiteralPath $exceptionPath -TotalCount 1) | Should -Match 'Status'
+        @(Import-Csv -LiteralPath $exceptionPath).Count | Should -Be 0
+        $result.Reports.ReportPaths | Should -Contain $readinessPath
+        $result.Reports.ReportPaths | Should -Contain $exceptionPath
         $result.Reports.EstateComparison.Status | Should -Be 'Succeeded'
         $result.Reports.EstateComparison.ReportPaths.Count | Should -Be 3
         $result.Reports.DeepDiveAnalysis.Status | Should -Be 'NotApplicable'
@@ -941,10 +989,15 @@ Describe 'Offline evidence package' {
         $comparison = Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json
         Test-Json -LiteralPath $comparisonPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/estate-comparison.schema.json') |
             Should -BeTrue
+        $comparison.ReportSchemaVersion | Should -Be '1.1.0'
         $comparison.Scope | Should -Be 'DescriptiveOnly'
         $comparison.ServerCount | Should -Be 2
         $onPremProfile = $comparison.Profiles | Where-Object ServerId -eq 'SYN-ONPREM-01'
         $azureProfile = $comparison.Profiles | Where-Object ServerId -eq 'SYN-AZURE-01'
+        $onPremProfile.PeerGroupStatus | Should -Be 'NotComparable'
+        $onPremProfile.PeerGroupId | Should -BeNullOrEmpty
+        ($onPremProfile.OutlierChecks | Where-Object Metric -eq 'LogicalProcessorCount').ReasonCode |
+            Should -Be 'MissingPeerGroupDimension'
         $onPremProfile.HostMetrics.LogicalProcessorCount | Should -Be 4
         $azureProfile.HostMetrics.MemoryBytes | Should -Be 32GB
         $onPremProfile.ModelInventoryStatus | Should -Be 'Available'
@@ -953,8 +1006,10 @@ Describe 'Offline evidence package' {
         $html = Get-Content -LiteralPath (Join-Path $completeRoot 'reports/estate-comparison.html') -Raw
         $html | Should -Not -Match '<script>alert\(1\)</script>'
         $html | Should -Not -Match 'synthetic-onprem-01'
+        $html | Should -Match 'Tukey fences at 1.5 times the IQR'
         $csvProfiles = Import-Csv -LiteralPath (Join-Path $completeRoot 'reports/estate-comparison.csv')
         ($csvProfiles | Where-Object ServerId -eq 'SYN-ONPREM-01').OsName | Should -Be "'=1+1"
+        ($csvProfiles | Where-Object ServerId -eq 'SYN-ONPREM-01').PeerGroupStatus | Should -Be 'NotComparable'
     }
 
     It 'generates descriptive Deep Dive reports with provenance, same-run links, and redacted instances' {
@@ -1025,6 +1080,157 @@ Describe 'Offline evidence package' {
         $modifiedCapture.Samples[0].Value = 11
         $modifiedCapture | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $capturePath -Encoding utf8
         { Publish-SsasHealthHealthReport -PackageRoot $analysisRoot } | Should -Throw
+    }
+
+    It 'validates Deep Dive sample accounting and handles partial captures with distinct instances' {
+        InModuleScope SSAS.HealthCheck {
+            $counter = @{
+                CounterId = 'processor-total'
+                CounterPath = '\Processor(_Total)\% Processor Time'
+                Unit = 'Percent'
+            }
+            $capture = @{
+                MaximumSampleRounds = 4
+                SampleRoundCount = 4
+                Counters = @(@{
+                    CounterId = 'processor-total'
+                    CounterPath = '\Processor(_Total)\% Processor Time'
+                    Unit = 'Percent'
+                    Status = 'Partial'
+                    ExpectedSampleRounds = 4
+                    SuccessfulSampleRounds = 3
+                    ErrorCount = 1
+                })
+                Samples = @(
+                    @{
+                        CounterId = 'processor-total'
+                        SampleIndex = 0
+                        TimestampUtc = '2026-01-15T12:00:00Z'
+                        SampleWindowSeconds = $null
+                        InstanceName = 'instance-a'
+                        Value = 10
+                        Unit = 'Percent'
+                    }
+                    @{
+                        CounterId = 'processor-total'
+                        SampleIndex = 1
+                        TimestampUtc = '2026-01-15T12:00:01Z'
+                        SampleWindowSeconds = 1
+                        InstanceName = 'instance-a'
+                        Value = 20
+                        Unit = 'Percent'
+                    }
+                    @{
+                        CounterId = 'processor-total'
+                        SampleIndex = 2
+                        TimestampUtc = '2026-01-15T12:00:02Z'
+                        SampleWindowSeconds = $null
+                        InstanceName = 'instance-b'
+                        Value = 30
+                        Unit = 'Percent'
+                    }
+                )
+                Failures = @(@{
+                    CounterId = 'processor-total'
+                    SampleIndex = 3
+                })
+            }
+            $started = [DateTimeOffset]::Parse('2026-01-15T12:00:00Z')
+            $ended = [DateTimeOffset]::Parse('2026-01-15T12:00:03Z')
+            $summary = Get-SsasHealthDeepDiveCounterSummary -Capture $capture -Counter $counter `
+                -CaptureStartedAt $started -CaptureEndedAt $ended
+
+            $summary.Status | Should -Be 'Partial'
+            $summary.MissingSampleRounds | Should -Be 1
+            $summary.ObservationCount | Should -Be 3
+            $summary.DistinctInstanceCount | Should -Be 2
+            $summary.Minimum | Should -Be 10
+            $summary.Median | Should -Be 20
+            $summary.Mean | Should -Be 20
+            $summary.Maximum | Should -Be 30
+
+            $copyCapture = {
+                param($Source)
+                $copy = @{
+                    MaximumSampleRounds = $Source.MaximumSampleRounds
+                    SampleRoundCount = $Source.SampleRoundCount
+                    Counters = @($Source.Counters)
+                    Samples = @(
+                        foreach ($sample in $Source.Samples) {
+                            $sampleCopy = @{}
+                            foreach ($key in $sample.Keys) {
+                                $sampleCopy[$key] = $sample[$key]
+                            }
+                            $sampleCopy
+                        }
+                    )
+                    Failures = @($Source.Failures)
+                }
+                $copy
+            }
+            $duplicate = & $copyCapture $capture
+            $duplicate.Samples[1].SampleIndex = 0
+            $duplicate.Samples[1].InstanceName = 'instance-a'
+            $duplicate.Samples[1].SampleWindowSeconds = $null
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $duplicate -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*duplicate sample instance*'
+
+            $badWindow = & $copyCapture $capture
+            $badWindow.Samples[1].InstanceName = 'instance-a'
+            $badWindow.Samples[1].SampleWindowSeconds = $null
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $badWindow -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*timestamps or sample windows are inconsistent*'
+
+            { ConvertTo-SsasHealthDeepDiveTimestamp -Value 'not-a-timestamp' -FieldName TimestampUtc } |
+                Should -Throw '*timestamp*invalid*'
+            { Get-SsasHealthDeepDiveCounterSummary -Capture $capture `
+                    -Counter @{ CounterId = 'unknown-counter'; CounterPath = '\unknown'; Unit = 'Count' } `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended } |
+                Should -Throw '*does not match the reviewed catalog*'
+
+            $outsideWindow = & $copyCapture $capture
+            $outsideWindow.Samples[0].TimestampUtc = '2026-01-15T11:59:59Z'
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $outsideWindow -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*outside its capture window*'
+
+            $invalidValue = & $copyCapture $capture
+            $invalidValue.Samples[0].Value = [double]::NaN
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $invalidValue -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*sample value is invalid*'
+
+            $duplicateFailure = & $copyCapture $capture
+            $duplicateFailure.Failures = @(
+                @{ CounterId = 'processor-total'; SampleIndex = 3 }
+                @{ CounterId = 'processor-total'; SampleIndex = 3 }
+            )
+            $duplicateFailure.SampleRoundCount = 5
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $duplicateFailure -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*unique unsuccessful sample round*'
+
+            $badStatus = & $copyCapture $capture
+            $badStatus.Counters[0].Status = 'Succeeded'
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $badStatus -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*status conflicts with its sample counts*'
+
+            $badCounts = & $copyCapture $capture
+            $badCounts.Counters[0].ErrorCount = 0
+            {
+                Get-SsasHealthDeepDiveCounterSummary -Capture $badCounts -Counter $counter `
+                    -CaptureStartedAt $started -CaptureEndedAt $ended
+            } | Should -Throw '*round counts are inconsistent*'
+        }
     }
 
     It 'associates verified same-server XEvents with inclusive PerfMon windows without hiding partial capture' {
@@ -1261,7 +1467,7 @@ Describe 'Offline evidence package' {
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot
         $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
         $rowsets = [ordered]@{
-            TMSCHEMA_MODEL = '<root><row><DefaultMode>1</DefaultMode></row></root>'
+            TMSCHEMA_MODEL = '<root><row><CompatibilityLevel>1600</CompatibilityLevel><DefaultMode>1</DefaultMode></row></root>'
             TMSCHEMA_TABLES = '<root><row><ID>2</ID></row></root>'
             TMSCHEMA_MEASURES = '<root><row><ID>3</ID><TableID>2</TableID></row></root>'
             TMSCHEMA_PARTITIONS = '<root><row><ID>4</ID><TableID>2</TableID><Mode>0</Mode><State>Ready</State></row></root>'
@@ -1276,6 +1482,11 @@ Describe 'Offline evidence package' {
 
         $result = ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $modelRoot
         $inventoryPath = Join-Path $modelRoot 'normalized/1.0.0/model-inventory.json'
+        Test-Json -LiteralPath $result.ProcessingHistoryPath `
+            -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/processing-history.schema.json') |
+            Should -BeTrue
+        (Get-Content -LiteralPath $result.ProcessingHistoryPath -Raw | ConvertFrom-Json).ProcessingHistory.Count |
+            Should -Be 0
         $inventory = Get-Content -LiteralPath $inventoryPath -Raw | ConvertFrom-Json
         $model = $inventory.Models | Where-Object ServerId -eq 'SYN-ONPREM-01' | Select-Object -First 1
         $table = $inventory.Tables | Select-Object -First 1
@@ -1286,6 +1497,7 @@ Describe 'Offline evidence package' {
         $result.ModelInventoryPath | Should -Be $inventoryPath
         $model.ModelName | Should -BeNullOrEmpty
         $model.ModelMode | Should -Be '1'
+        $model.CompatibilityLevel | Should -Be 1600
         $model.EvidenceIds.Count | Should -Be 5
         $table.TableName | Should -BeNullOrEmpty
         $measure.TableId | Should -Be $table.TableId
@@ -1302,8 +1514,19 @@ Describe 'Offline evidence package' {
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $incompleteRoot -OmitOnPremModel
         $result = Invoke-SsasHealthBaseline -PackageRoot $incompleteRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
         $result.Status | Should -Be 'Partial'
+        $readinessPath = Join-Path $incompleteRoot 'reports/evidence-readiness.json'
+        Test-Json -LiteralPath $readinessPath `
+            -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/evidence-readiness.schema.json') |
+            Should -BeTrue
+        $readiness = Get-Content -LiteralPath $readinessPath -Raw | ConvertFrom-Json
+        $onPremReadiness = $readiness.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01'
+        $onPremReadiness.Status | Should -Be 'Incomplete'
+        ($onPremReadiness.Capabilities | Where-Object CapabilityId -eq 'ssas/model').Status |
+            Should -Be 'Incomplete'
         $triage = Get-Content (Join-Path $incompleteRoot 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json
-        ($triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+        $incompleteDecision = $triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01'
+        $incompleteDecision.Status | Should -Be 'Incomplete'
+        $incompleteDecision.Score | Should -BeNullOrEmpty
         $findings = Get-Content (Join-Path $incompleteRoot 'normalized/1.0.0/findings.json') -Raw | ConvertFrom-Json
         $recommendations = Get-Content (Join-Path $incompleteRoot 'normalized/1.0.0/recommendations.json') -Raw | ConvertFrom-Json
         $modelFinding = $findings.Findings | Where-Object { $_.ServerId -eq 'SYN-ONPREM-01' -and $_.RuleId -eq 'EVIDENCE-SSAS-MODEL' }
@@ -1314,6 +1537,470 @@ Describe 'Offline evidence package' {
         $modelRecommendation.Priority | Should -Be 'P1'
         $result.Findings.FindingCount | Should -Be $findings.Findings.Count
         $result.Findings.RecommendationCount | Should -Be $recommendations.Recommendations.Count
+    }
+
+    It 'applies additive score bands, modifiers, hard triggers, and the evidence-gap cap' {
+        InModuleScope SSAS.HealthCheck {
+            $completeness = [pscustomobject]@{
+                ServerId = 'SYN-SCORE-01'
+                InstanceId = 'instance-0001'
+                Status = 'Complete'
+                EvidenceIds = @('ev-synthetic-score-001')
+            }
+            function New-SyntheticScoreRule {
+                param(
+                    [string] $RuleId,
+                    [string] $Severity,
+                    [bool] $Hypothesis = $false,
+                    [string] $EvidenceGap = 'None',
+                    [bool] $HardTrigger = $false,
+                    [bool] $Passed = $false
+                )
+                [pscustomobject]@{
+                    RuleId = $RuleId
+                    RuleClass = if ($EvidenceGap -eq 'None') { 'Documented' } else { 'EvidenceQuality' }
+                    Severity = $Severity
+                    Hypothesis = $Hypothesis
+                    EvidenceGap = $EvidenceGap
+                    HardTrigger = $HardTrigger
+                    Passed = $Passed
+                    ReasonCode = if ($Passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
+                    EvidenceIds = @('ev-synthetic-score-001')
+                }
+            }
+
+            $bands = @(
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-PASS' 'Informational' -Passed $true); Score = 0; Status = 'Healthy' }
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-INFO' 'Informational'); Score = 1; Status = 'Healthy' }
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-LOW' 'Low'); Score = 3; Status = 'Healthy' }
+                @{
+                    Rules = @(
+                        (New-SyntheticScoreRule 'SCORE-INFO-4' 'Informational')
+                        (New-SyntheticScoreRule 'SCORE-LOW-4' 'Low')
+                    )
+                    Score = 4
+                    Status = 'Healthy'
+                }
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-MEDIUM' 'Medium'); Score = 5; Status = 'Review' }
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-HIGH' 'High'); Score = 8; Status = 'Review' }
+                @{ Rules = @(New-SyntheticScoreRule 'SCORE-CRITICAL' 'Critical'); Score = 8; Status = 'Review' }
+                @{
+                    Rules = @(
+                        (New-SyntheticScoreRule 'SCORE-HIGH-11' 'High')
+                        (New-SyntheticScoreRule 'SCORE-LOW-11' 'Low')
+                    )
+                    Score = 11
+                    Status = 'Review'
+                }
+                @{
+                    Rules = @(
+                        (New-SyntheticScoreRule 'SCORE-HIGH-12' 'High')
+                        (New-SyntheticScoreRule 'SCORE-LOW-12' 'Low' -EvidenceGap Optional)
+                    )
+                    Score = 12
+                    Status = 'DeepDive'
+                }
+            )
+            foreach ($band in $bands) {
+                $decision = Get-SsasHealthTriageDecision -Completeness $completeness -RuleResults $band.Rules
+                $decision.Score | Should -Be $band.Score
+                $decision.Status | Should -Be $band.Status
+            }
+
+            $hypothesis = Get-SsasHealthTriageDecision -Completeness $completeness `
+                -RuleResults @((New-SyntheticScoreRule 'SCORE-HYPOTHESIS' 'Low' -Hypothesis $true))
+            $hypothesis.Score | Should -Be ([decimal]1.5)
+
+            $tierOne = Get-SsasHealthTriageDecision -Completeness $completeness `
+                -RuleResults @((New-SyntheticScoreRule 'SCORE-TIER1' 'Low')) `
+                -CriticalityModifiers @{ 'SYN-SCORE-01' = [decimal]2 }
+            $tierOne.Score | Should -Be 5
+            $tierOne.ReasonCodes | Should -Contain 'Tier1CriticalityModifierApplied'
+
+            $hardTrigger = Get-SsasHealthTriageDecision -Completeness $completeness `
+                -RuleResults @((New-SyntheticScoreRule 'SCORE-HARD' 'Informational' -HardTrigger $true))
+            $hardTrigger.Status | Should -Be 'DeepDive'
+            $hardTrigger.HardTriggers | Should -Be @('SCORE-HARD')
+
+            $gapOnly = Get-SsasHealthTriageDecision -Completeness $completeness -RuleResults @(
+                (New-SyntheticScoreRule 'SCORE-OPTIONAL-GAP-1' 'High' -EvidenceGap Optional)
+                (New-SyntheticScoreRule 'SCORE-OPTIONAL-GAP-2' 'High' -EvidenceGap Optional)
+            )
+            $gapOnly.Score | Should -Be 18
+            $gapOnly.Status | Should -Be 'Review'
+
+            $requiredGap = Get-SsasHealthTriageDecision -Completeness $completeness `
+                -RuleResults @((New-SyntheticScoreRule 'SCORE-REQUIRED-GAP-COMPLETE' 'Low' -EvidenceGap Required))
+            $requiredGap.Score | Should -Be 6
+            $requiredGap.Status | Should -Be 'Review'
+
+            $incomplete = [pscustomobject]@{
+                ServerId = 'SYN-SCORE-01'
+                InstanceId = 'instance-0001'
+                Status = 'Incomplete'
+                EvidenceIds = @('ev-synthetic-score-001')
+            }
+            $incompleteGap = Get-SsasHealthTriageDecision -Completeness $incomplete `
+                -RuleResults @((New-SyntheticScoreRule 'SCORE-REQUIRED-GAP' 'High' -EvidenceGap Required))
+            $incompleteGap.Status | Should -Be 'Incomplete'
+            $incompleteGap.Score | Should -BeNullOrEmpty
+        }
+    }
+
+    # Phase 0 – TA-01 / R16-03: coverage alone must never establish technical health.
+    It 'never reports Healthy from evidence-quality rules alone (EvidenceComplete is not AssessmentComplete)' {
+        InModuleScope SSAS.HealthCheck {
+            $complete = [pscustomobject]@{
+                ServerId = 'SYN-OUTCOME-01'; InstanceId = 'instance-0001'; Status = 'Complete'
+                EvidenceIds = @('ev-synthetic-outcome-001')
+            }
+            function New-OutcomeRule {
+                param([string] $RuleClass, [bool] $Passed = $true, [string] $EvidenceGap = 'None')
+                [pscustomobject]@{
+                    RuleId = "OUTCOME-$RuleClass"; RuleClass = $RuleClass; Severity = 'High'
+                    Hypothesis = $false; EvidenceGap = $EvidenceGap; HardTrigger = $false; Passed = $Passed
+                    ReasonCode = if ($Passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
+                    EvidenceIds = @('ev-synthetic-outcome-001')
+                }
+            }
+
+            $evidenceOnly = Get-SsasHealthTriageDecision -Completeness $complete `
+                -RuleResults @((New-OutcomeRule 'EvidenceQuality'))
+            $evidenceOnly.EvidenceComplete | Should -BeTrue
+            $evidenceOnly.TechnicalRulesEvaluated | Should -Be 0
+            $evidenceOnly.AssessmentComplete | Should -BeFalse
+            $evidenceOnly.AssessmentOutcome | Should -Be 'Incomplete'
+            $evidenceOnly.Status | Should -Be 'Incomplete'
+            $evidenceOnly.Score | Should -BeNullOrEmpty
+            $evidenceOnly.Confidence | Should -Be 'Low'
+            $evidenceOnly.ReasonCodes | Should -Contain 'NoTechnicalRulesEvaluated'
+
+            $noRules = Get-SsasHealthTriageDecision -Completeness $complete -RuleResults @()
+            $noRules.AssessmentOutcome | Should -Be 'Incomplete'
+
+            $unknownClass = Get-SsasHealthTriageDecision -Completeness $complete -RuleResults @(
+                ([pscustomobject]@{
+                        RuleId = 'OUTCOME-UNKNOWN'; RuleClass = $null; Severity = 'Low'; Hypothesis = $false
+                        EvidenceGap = 'None'; HardTrigger = $false; Passed = $true; ReasonCode = 'RuleSatisfied'
+                        EvidenceIds = @('ev-synthetic-outcome-001')
+                    }))
+            $unknownClass.AssessmentOutcome | Should -Be 'Incomplete'
+
+            foreach ($class in @('Documented', 'CustomerSla', 'EstateRelative')) {
+                $technical = Get-SsasHealthTriageDecision -Completeness $complete -RuleResults @(
+                    (New-OutcomeRule 'EvidenceQuality'), (New-OutcomeRule $class))
+                $technical.TechnicalRulesEvaluated | Should -Be 1
+                $technical.AssessmentComplete | Should -BeTrue
+                $technical.AssessmentOutcome | Should -Be 'Healthy'
+                $technical.Status | Should -Be 'Healthy'
+                $technical.Score | Should -Be 0
+                $technical.ReasonCodes | Should -Not -Contain 'NoTechnicalRulesEvaluated'
+            }
+
+            $failedTechnical = Get-SsasHealthTriageDecision -Completeness $complete -RuleResults @(
+                (New-OutcomeRule 'Documented' -Passed $false))
+            $failedTechnical.AssessmentOutcome | Should -Be 'Review'
+
+            $qualityGap = Get-SsasHealthTriageDecision -Completeness $complete -RuleResults @(
+                (New-OutcomeRule 'EvidenceQuality' -Passed $false -EvidenceGap Optional))
+            $qualityGap.AssessmentOutcome | Should -Be 'Review'
+            $qualityGap.AssessmentComplete | Should -BeFalse
+
+            $incompleteEvidence = [pscustomobject]@{
+                ServerId = 'SYN-OUTCOME-01'; InstanceId = 'instance-0001'; Status = 'Incomplete'
+                EvidenceIds = @('ev-synthetic-outcome-001')
+            }
+            $incompleteWithTechnical = Get-SsasHealthTriageDecision -Completeness $incompleteEvidence `
+                -RuleResults @((New-OutcomeRule 'Documented'))
+            $incompleteWithTechnical.EvidenceComplete | Should -BeFalse
+            $incompleteWithTechnical.AssessmentComplete | Should -BeFalse
+            $incompleteWithTechnical.AssessmentOutcome | Should -Be 'Incomplete'
+            $incompleteWithTechnical.ReasonCodes | Should -Not -Contain 'NoTechnicalRulesEvaluated'
+        }
+    }
+
+    It 'uses evaluated technical rules and keeps shipped-baseline outputs schema-valid' {
+        $root = Join-Path $TestDrive 'NoFalseHealthy'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root
+        $result = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+        $triagePath = Join-Path $root 'normalized/1.0.0/triage.json'
+        Test-Json -LiteralPath $triagePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/triage.schema.json') |
+            Should -BeTrue
+        $triage = Get-Content -LiteralPath $triagePath -Raw | ConvertFrom-Json
+        $triage.TriageSchemaVersion | Should -Be '1.3.0'
+        $result.Completeness | Should -Be 'Complete'
+        foreach ($decision in $triage.Decisions) {
+            $decision.EvidenceComplete | Should -BeTrue
+            $decision.TechnicalRulesEvaluated | Should -BeGreaterThan 0
+            $decision.AssessmentComplete | Should -BeTrue
+            $decision.AssessmentOutcome | Should -Be 'Healthy'
+            $decision.Status | Should -Be 'Healthy'
+            $decision.ReasonCodes | Should -Not -Contain 'NoTechnicalRulesEvaluated'
+        }
+        $summary = Get-Content -LiteralPath (Join-Path $root 'reports/assessment-summary.json') -Raw | ConvertFrom-Json
+        $summary.HealthyCount | Should -Be 2
+        $summary.IncompleteCount | Should -Be 0
+    }
+
+    It 'reports Multidimensional model metadata as NotApplicable while retaining Incomplete readiness' {
+        $modelRoot = Join-Path $TestDrive 'MultidimensionalReadiness'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot -OmitOnPremModel
+        $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
+        Set-SyntheticPropertiesRowset -ServerRoot $serverRoot -ServerMode Multidimensional
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $modelRoot -RunId 'synthetic-pilot-001'
+
+        $result = Invoke-SsasHealthBaseline -PackageRoot $modelRoot `
+            -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+        $completeness = Get-Content -LiteralPath (Join-Path $modelRoot 'normalized/1.0.0/completeness.json') -Raw |
+            ConvertFrom-Json
+        $mdServer = $completeness.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01'
+        $modelCapability = $mdServer.Capabilities | Where-Object Id -eq 'ssas/model'
+
+        $modelCapability.Status | Should -Be 'NotApplicable'
+        $modelCapability.ServerMode | Should -Be 'Multidimensional'
+        $modelCapability.ReasonCode | Should -Be 'UnsupportedModelType'
+        $modelCapability.Reason | Should -Match 'not supported'
+        $mdServer.Status | Should -Be 'Incomplete'
+        $mdServer.MissingKinds | Should -Contain 'ssas/model'
+        $result.Status | Should -Be 'Partial'
+        $triage = Get-Content -LiteralPath (Join-Path $modelRoot 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json
+        ($triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+        ($completeness.Servers | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Complete'
+    }
+
+    It 'reports Tabular compatibility below 1200 without treating the model capability as complete' {
+        $modelRoot = Join-Path $TestDrive 'LegacyTabularReadiness'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot -OmitAzureEvidence
+        $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
+        Set-SyntheticPropertiesRowset -ServerRoot $serverRoot -ServerMode Tabular
+        Set-SyntheticModelRowset -ServerRoot $serverRoot -Rowsets @{
+            TMSCHEMA_MODEL = '<root><row><CompatibilityLevel>1100</CompatibilityLevel><DefaultMode>0</DefaultMode></row></root>'
+        }
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $modelRoot -RunId 'synthetic-pilot-001'
+
+        $result = Invoke-SsasHealthBaseline -PackageRoot $modelRoot `
+            -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+        $completeness = Get-Content -LiteralPath (Join-Path $modelRoot 'normalized/1.0.0/completeness.json') -Raw |
+            ConvertFrom-Json
+        $server = $completeness.Servers | Where-Object ServerId -eq 'SYN-ONPREM-01'
+        $modelCapability = $server.Capabilities | Where-Object Id -eq 'ssas/model'
+        $inventory = Get-Content -LiteralPath (Join-Path $modelRoot 'normalized/1.0.0/model-inventory.json') -Raw |
+            ConvertFrom-Json
+
+        $modelCapability.Status | Should -Be 'NotApplicable'
+        $modelCapability.ServerMode | Should -Be 'Tabular'
+        $modelCapability.CompatibilityLevels | Should -Be @(1100)
+        $modelCapability.ReasonCode | Should -Be 'UnsupportedCompatibilityLevel'
+        $server.Status | Should -Be 'Incomplete'
+        $result.Status | Should -Be 'Partial'
+        $triage = Get-Content -LiteralPath (Join-Path $modelRoot 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json
+        ($triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+        ($inventory.Models | Where-Object ServerId -eq 'SYN-ONPREM-01').CompatibilityLevel | Should -Be 1100
+    }
+
+    It 'rejects malformed compatibility metadata rather than treating it as unknown' {
+        $modelRoot = Join-Path $TestDrive 'InvalidCompatibilityEvidence'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $modelRoot -OmitAzureEvidence
+        $serverRoot = Join-Path $modelRoot 'runs/synthetic-pilot-001/SYN-ONPREM-01'
+        Set-SyntheticModelRowset -ServerRoot $serverRoot -Rowsets @{
+            TMSCHEMA_MODEL = '<root><row><CompatibilityLevel>synthetic-invalid</CompatibilityLevel><DefaultMode>0</DefaultMode></row></root>'
+        }
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $modelRoot -RunId 'synthetic-pilot-001'
+
+        {
+            ConvertTo-SsasHealthCanonicalEvidence -PackageRoot $modelRoot
+        } | Should -Throw '*invalid compatibility level*'
+    }
+
+    It 'validates model readiness identity, paths, hashes, and metadata before classification' {
+        $modelRoot = Join-Path $TestDrive 'ModelCapabilityGuards'
+        $null = New-Item -ItemType Directory -Path $modelRoot -Force
+        [ordered]@{ RunId = 'synthetic-model-guard-001' } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $modelRoot 'package.json') -Encoding utf8
+
+        InModuleScope SSAS.HealthCheck -Parameters @{
+            PackageRoot = $modelRoot
+            RunId = 'synthetic-model-guard-001'
+            ServerId = 'SYN-MODEL-GUARD-01'
+        } {
+            param($PackageRoot, $RunId, $ServerId)
+            $propertiesPath = "runs/$RunId/$ServerId/ssas/dmv/DISCOVER_PROPERTIES.xml"
+            $failedArtifact = [pscustomobject]@{
+                Status = 'Failed'
+                RelativePath = $propertiesPath
+            }
+            @(Get-SsasHealthModelArtifactRow -PackageRoot $PackageRoot -Artifact $failedArtifact).Count |
+                Should -Be 0
+
+            $propertiesArtifact = [pscustomobject]@{
+                Status = 'Succeeded'
+                RelativePath = $propertiesPath
+                Payload = '<root><row><PropertyName>ServerMode</PropertyName><Value>TABULAR</Value></row></root>'
+            }
+            $propertyRows = @(Get-SsasHealthModelArtifactRow -PackageRoot $PackageRoot -Artifact $propertiesArtifact)
+            $propertyRows.Count | Should -Be 1
+            $propertyRows[0].Value | Should -Be 'TABULAR'
+
+            $escapeArtifact = [pscustomobject]@{
+                Status = 'Succeeded'
+                RelativePath = "runs/$RunId/$ServerId/ssas/dmv/../../../../../../outside.xml"
+            }
+            {
+                Get-SsasHealthModelArtifactRow -PackageRoot $PackageRoot -Artifact $escapeArtifact
+            } | Should -Throw '*escapes the package root*'
+
+            $modelPath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0001/TMSCHEMA_MODEL.xml"
+            $fullModelPath = Join-Path $PackageRoot $modelPath
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $fullModelPath) -Force
+            '<root><row><CompatibilityLevel>1600</CompatibilityLevel></row></root>' |
+                Set-Content -LiteralPath $fullModelPath -Encoding utf8
+            $missingHashArtifact = [pscustomobject]@{
+                Status = 'Succeeded'
+                RelativePath = $modelPath
+                Sha256 = ''
+            }
+            {
+                Get-SsasHealthModelArtifactRow -PackageRoot $PackageRoot -Artifact $missingHashArtifact
+            } | Should -Throw '*invalid hash*'
+
+            $metadataPath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0001/TMSCHEMA_MODEL.bin"
+            $fullMetadataPath = Join-Path $PackageRoot $metadataPath
+            [System.IO.File]::WriteAllText($fullMetadataPath, 'synthetic metadata')
+            $unparsedArtifact = [pscustomobject]@{
+                Status = 'Succeeded'
+                RelativePath = $metadataPath
+                Sha256 = (Get-SsasHealthSha256 -Path $fullMetadataPath)
+            }
+            {
+                Get-SsasHealthModelArtifactRow -PackageRoot $PackageRoot -Artifact $unparsedArtifact
+            } | Should -Throw '*could not be parsed*'
+
+            {
+                Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                    -Server ([pscustomobject]@{ ServerId = '' }) -Artifacts @()
+            } | Should -Throw '*valid server and package identity*'
+
+            $foreignArtifact = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = "runs/another-run/$ServerId/host/host-config.json"
+            }
+            {
+                Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                    -Server ([pscustomobject]@{ ServerId = $ServerId }) -Artifacts @($foreignArtifact)
+            } | Should -Throw '*another server or run*'
+
+            $duplicateProperties = @(
+                [pscustomobject]@{ ServerId = $ServerId; RelativePath = $propertiesPath; Status = 'Failed' }
+                [pscustomobject]@{ ServerId = $ServerId; RelativePath = $propertiesPath; Status = 'Failed' }
+            )
+            {
+                Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                    -Server ([pscustomobject]@{ ServerId = $ServerId }) -Artifacts $duplicateProperties
+            } | Should -Throw '*duplicate SSAS properties*'
+
+            $conflictingProperties = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = $propertiesPath
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-properties-synthetic'
+                Payload = '<root><row><PropertyName>ServerMode</PropertyName><Value>TABULAR</Value></row><row><PropertyName>ServerMode</PropertyName><Value>MULTIDIMENSIONAL</Value></row></root>'
+            }
+            {
+                Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                    -Server ([pscustomobject]@{ ServerId = $ServerId }) -Artifacts @($conflictingProperties)
+            } | Should -Throw '*conflicting server modes*'
+
+            $invalidModelArtifact = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = $modelPath
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-model-synthetic'
+                Payload = @([pscustomobject]@{ CompatibilityLevel = 'not-a-level' })
+            }
+            {
+                Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                    -Server ([pscustomobject]@{ ServerId = $ServerId }) -Artifacts @($invalidModelArtifact)
+            } | Should -Throw '*invalid compatibility level*'
+        }
+    }
+
+    It 'keeps failed, conflicting, mixed, and unknown model metadata incomplete' {
+        $modelRoot = Join-Path $TestDrive 'ModelCapabilityOutcomes'
+        $null = New-Item -ItemType Directory -Path $modelRoot -Force
+        [ordered]@{ RunId = 'synthetic-model-outcomes-001' } |
+            ConvertTo-Json | Set-Content -LiteralPath (Join-Path $modelRoot 'package.json') -Encoding utf8
+
+        InModuleScope SSAS.HealthCheck -Parameters @{
+            PackageRoot = $modelRoot
+            RunId = 'synthetic-model-outcomes-001'
+            ServerId = 'SYN-MODEL-OUTCOMES-01'
+        } {
+            param($PackageRoot, $RunId, $ServerId)
+            $server = [pscustomobject]@{ ServerId = $ServerId }
+            $propertiesPath = "runs/$RunId/$ServerId/ssas/dmv/DISCOVER_PROPERTIES.xml"
+            $modelPath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0001/TMSCHEMA_MODEL.xml"
+            $failedRowset = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0001/TMSCHEMA_TABLES.xml"
+                Status = 'Failed'
+                EvidenceId = 'evidence-failed-synthetic'
+            }
+            $failedResult = Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                -Server $server -Artifacts @($failedRowset)
+            $failedResult.Status | Should -Be 'Incomplete'
+            $failedResult.ReasonCode | Should -Be 'ModelCollectionFailed'
+
+            $multidimensionalProperties = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = $propertiesPath
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-properties-md-synthetic'
+                Payload = '<root><row><PropertyName>ServerMode</PropertyName><Value>MULTIDIMENSIONAL</Value></row></root>'
+            }
+            $successfulRowset = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0001/TMSCHEMA_TABLES.xml"
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-tables-synthetic'
+                Payload = @([pscustomobject]@{ ID = '2' })
+            }
+            $conflictResult = Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                -Server $server -Artifacts @($multidimensionalProperties, $successfulRowset)
+            $conflictResult.Status | Should -Be 'Incomplete'
+            $conflictResult.ReasonCode | Should -Be 'ModelMetadataConflict'
+
+            $legacyModel = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = $modelPath
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-legacy-model-synthetic'
+                Payload = @([pscustomobject]@{ CompatibilityLevel = 1100 })
+            }
+            $modernModel = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = "runs/$RunId/$ServerId/ssas/dmv/catalog-0002/TMSCHEMA_MODEL.xml"
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-modern-model-synthetic'
+                Payload = @([pscustomobject]@{ CompatibilityLevel = 1600 })
+            }
+            $mixedResult = Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                -Server $server -Artifacts @($legacyModel, $modernModel)
+            $mixedResult.Status | Should -Be 'Incomplete'
+            $mixedResult.ReasonCode | Should -Be 'MixedCompatibilityLevels'
+            $mixedResult.CompatibilityLevels | Should -Be @(1100, 1600)
+
+            $tabularProperties = [pscustomobject]@{
+                ServerId = $ServerId
+                RelativePath = $propertiesPath
+                Status = 'Succeeded'
+                EvidenceId = 'evidence-properties-tabular-synthetic'
+                Payload = '<root><row><PropertyName>ServerMode</PropertyName><Value>TABULAR</Value></row></root>'
+            }
+            $unknownResult = Get-SsasHealthModelCapabilityAssessment -PackageRoot $PackageRoot `
+                -Server $server -Artifacts @($tabularProperties)
+            $unknownResult.Status | Should -Be 'Incomplete'
+            $unknownResult.ReasonCode | Should -Be 'ModelCompatibilityUnknown'
+        }
     }
 
     It 'propagates collector failures and rejects contradictory source outcomes' {
@@ -1331,7 +2018,9 @@ Describe 'Offline evidence package' {
             $result.Completeness | Should -Be 'Incomplete'
             $decisions = (Get-Content -LiteralPath (Join-Path $root 'normalized/1.0.0/triage.json') -Raw | ConvertFrom-Json).Decisions
             ($decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+            ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').EvidenceComplete | Should -BeTrue
             ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Healthy'
+            ($decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').EvidenceComplete | Should -BeFalse
         }
         $manifest = Get-Content -LiteralPath (Join-Path $root 'manifest.json') -Raw | ConvertFrom-Json -AsHashtable
         $artifact = $manifest.Artifacts | Where-Object RelativePath -like '*/SYN-ONPREM-01/host/host-config.json'
@@ -1420,7 +2109,7 @@ Describe 'Offline evidence package' {
         $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable
         $package.CollectionMode = 'Direct'
         $package | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $packagePath -Encoding utf8
-        foreach ($file in @('vm-inventory.json', 'monitor-metrics.json')) {
+        foreach ($file in @('vm-inventory.json', 'monitor-metrics.json', 'disks.json', 'network.json', 'extensions.json')) {
             $path = Join-Path $directRoot "runs/synthetic-pilot-001/SYN-AZURE-01/azure/$file"
             $payload = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json -AsHashtable
             $payload.CollectionMode = 'Direct'
@@ -1529,6 +2218,123 @@ Describe 'Offline evidence package' {
             Should -Throw '*model inventory does not match the verified canonical evidence*'
     }
 
+    It 'flags metric outliers only within sufficiently sized matching peer groups' {
+        $module = Get-Module SSAS.HealthCheck
+        $profiles = & $module {
+            $dimensions = [ordered]@{
+                Platform = 'OnPremises'
+                OperatingSystemVersion = '10.0.20348'
+                ModelModeFamily = 'Import'
+                CompatibilityFamily = '1500-1599'
+                ModelScale = '10-99'
+            }
+            foreach ($entry in @(
+                    @{ ServerId = 'SYN-PEER-01'; LogicalProcessors = 4 }
+                    @{ ServerId = 'SYN-PEER-02'; LogicalProcessors = 4 }
+                    @{ ServerId = 'SYN-PEER-03'; LogicalProcessors = 4 }
+                    @{ ServerId = 'SYN-PEER-04'; LogicalProcessors = 64 }
+                )) {
+                [ordered]@{
+                    ServerId = $entry.ServerId
+                    PeerGroupDimensions = $dimensions
+                    HostMetrics = [ordered]@{ LogicalProcessorCount = $entry.LogicalProcessors; MemoryBytes = $null }
+                    ModelMetrics = [ordered]@{
+                        ModelCount = $null
+                        TableCount = $null
+                        MeasureCount = $null
+                        PartitionCount = $null
+                        RelationshipCount = $null
+                    }
+                }
+            }
+        }
+        $compared = & $module {
+            param($InputProfiles)
+            Get-SsasHealthEstatePeerComparison -Profiles $InputProfiles
+        } $profiles
+
+        $outlier = @($compared | Where-Object ServerId -eq 'SYN-PEER-04')[0]
+        $processorCheck = @($outlier.OutlierChecks | Where-Object Metric -eq 'LogicalProcessorCount')[0]
+        $processorCheck.Status | Should -Be 'Outlier'
+        $processorCheck.ReasonCode | Should -Be 'OutsidePeerFences'
+        $processorCheck.Method | Should -Be 'TukeyIqr1.5'
+        $processorCheck.PeerCount | Should -Be 4
+        ([decimal]$processorCheck.LowerFence) | Should -Be ([decimal](-18.5))
+        ([decimal]$processorCheck.UpperFence) | Should -Be ([decimal]41.5)
+        @($compared | Where-Object ServerId -ne 'SYN-PEER-04' |
+                ForEach-Object { $_.OutlierChecks | Where-Object Metric -eq 'LogicalProcessorCount' | Where-Object Status -eq 'Outlier' }).Count |
+            Should -Be 0
+    }
+
+    It 'keeps missing metrics and undersized or unknown peer groups unevaluated' {
+        $module = Get-Module SSAS.HealthCheck
+        $results = & $module {
+            $knownDimensions = [ordered]@{
+                Platform = 'OnPremises'
+                OperatingSystemVersion = '10.0.20348'
+                ModelModeFamily = 'Import'
+                CompatibilityFamily = '1500-1599'
+                ModelScale = '10-99'
+            }
+            $unknownDimensions = [ordered]@{
+                Platform = 'AzureVM'
+                OperatingSystemVersion = $null
+                ModelModeFamily = 'Import'
+                CompatibilityFamily = '1500-1599'
+                ModelScale = '10-99'
+            }
+            $profiles = @(
+                foreach ($entry in @(
+                        @{ ServerId = 'SYN-SMALL-01'; LogicalProcessors = 4; Dimensions = $knownDimensions }
+                        @{ ServerId = 'SYN-SMALL-02'; LogicalProcessors = 8; Dimensions = $knownDimensions }
+                        @{ ServerId = 'SYN-SMALL-03'; LogicalProcessors = 16; Dimensions = $knownDimensions }
+                        @{ ServerId = 'SYN-UNKNOWN-01'; LogicalProcessors = 4; Dimensions = $unknownDimensions }
+                    )) {
+                    [ordered]@{
+                        ServerId = $entry.ServerId
+                        PeerGroupDimensions = $entry.Dimensions
+                        HostMetrics = [ordered]@{ LogicalProcessorCount = $entry.LogicalProcessors; MemoryBytes = $null }
+                        ModelMetrics = [ordered]@{
+                            ModelCount = $null
+                            TableCount = $null
+                            MeasureCount = $null
+                            PartitionCount = $null
+                            RelationshipCount = $null
+                        }
+                    }
+                }
+            )
+            Get-SsasHealthEstatePeerComparison -Profiles $profiles
+        }
+
+        $smallGroup = @($results | Where-Object ServerId -eq 'SYN-SMALL-01')[0]
+        $smallProcessorCheck = @($smallGroup.OutlierChecks | Where-Object Metric -eq 'LogicalProcessorCount')[0]
+        $smallProcessorCheck.Status | Should -Be 'NotEvaluated'
+        $smallProcessorCheck.ReasonCode | Should -Be 'InsufficientPeerCount'
+        $missingMetricCheck = @($smallGroup.OutlierChecks | Where-Object Metric -eq 'MemoryBytes')[0]
+        $missingMetricCheck.ReasonCode | Should -Be 'MetricUnavailable'
+
+        $unknownGroup = @($results | Where-Object ServerId -eq 'SYN-UNKNOWN-01')[0]
+        $unknownGroup.PeerGroupId | Should -BeNullOrEmpty
+        $unknownGroup.PeerGroupStatus | Should -Be 'NotComparable'
+        (@($unknownGroup.OutlierChecks | Where-Object ReasonCode -eq 'MissingPeerGroupDimension')).Count |
+            Should -Be 7
+    }
+
+    It 'preserves absent comparison object properties as null' {
+        $module = Get-Module SSAS.HealthCheck
+        $values = & $module {
+            $inputObject = [pscustomobject]@{ AvailableMetric = 12 }
+            [pscustomobject]@{
+                Present = Get-SsasHealthComparisonField -InputObject $inputObject -Name 'AvailableMetric'
+                Missing = Get-SsasHealthComparisonField -InputObject $inputObject -Name 'MissingMetric'
+            }
+        }
+
+        $values.Present | Should -Be 12
+        $values.Missing | Should -BeNullOrEmpty
+    }
+
     It 'does not apply an evidence-free failed rule to another server' {
         $root = Join-Path $TestDrive 'TriageIsolation'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $root -OmitOnPremModel
@@ -1537,6 +2343,7 @@ Describe 'Offline evidence package' {
         $decisions = (Get-Content -LiteralPath (Join-Path $root 'normalized/1.0.0/triage.json') -Raw |
             ConvertFrom-Json).Decisions
         ($decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status | Should -Be 'Incomplete'
+        ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').EvidenceComplete | Should -BeTrue
         ($decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Healthy'
     }
 
@@ -1573,16 +2380,16 @@ Describe 'Offline evidence package' {
         $ruleResults = Get-Content -LiteralPath (Join-Path $emptyRoot 'normalized/1.0.0/rule-results.json') -Raw |
             ConvertFrom-Json
         $triage.Decisions[0].Status | Should -Be 'Incomplete'
-        $result.Findings.FindingCount | Should -Be 4
+        $result.Findings.FindingCount | Should -Be 6
         @($findings.Findings | Where-Object { $_.EvidenceIds.Count -ne 0 }).Count | Should -Be 0
         @($ruleResults.Results | Where-Object {
                 $_.EvidenceAssociation -eq 'ServerBoundMissingEvidence' -and $_.ServerId -eq 'SYN-EMPTY-01'
-            }).Count | Should -Be 4
+            }).Count | Should -Be 6
     }
 
     It 'rejects executable rule properties' {
         $rulesPath = Join-Path $TestDrive 'unsafe-rules.json'
-        '{"SchemaVersion":"1.0.0","Rules":[{"RuleId":"UNSAFE","Title":"x","Severity":"High","Operator":"EvidenceKindPresent","Value":"host","Fix":"Invoke-Expression"}]}' |
+        '{"SchemaVersion":"1.2.0","Rules":[{"RuleId":"UNSAFE","Title":"x","Severity":"High","RuleClass":"EvidenceQuality","HardTrigger":false,"Hypothesis":false,"EvidenceGap":"None","Operator":"EvidenceKindPresent","Value":"host","Fix":"Invoke-Expression"}]}' |
             Set-Content $rulesPath
         $safeRoot = Join-Path $TestDrive 'SafeRulesEvidence'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $safeRoot
@@ -1594,16 +2401,65 @@ Describe 'Offline evidence package' {
     It 'creates review-only findings and recommendations with stable IDs and safe report rendering' {
         $rulesPath = Join-Path $TestDrive 'advisory-rules.json'
         $rules = [ordered]@{
-            SchemaVersion = '1.0.0'
+            SchemaVersion = '1.2.0'
             Rules = @(
                 [ordered]@{
                     RuleId = 'SYNTHETIC-ADVISORY'
                     Title = '<script>alert(1)</script>'
                     Severity = 'High'
+                    RuleClass = 'Documented'
+                    HardTrigger = $false
+                    Hypothesis = $false
+                    EvidenceGap = 'None'
                     Operator = 'EvidenceKindPresent'
                     Value = 'synthetic-kind-never-collected'
                     FindingDescription = '<img src=x onerror=alert(2)>'
+                    Impact = '<script>alert(3)</script>'
                     RecommendationText = '=HYPERLINK("https://example.invalid","click")'
+                    ValidationMethod = '=HYPERLINK("https://example.invalid","verify")'
+                },
+                [ordered]@{
+                    RuleId = 'SYNTHETIC-ADVISORY-MEDIUM'
+                    Title = 'Synthetic medium-priority exception'
+                    Severity = 'Medium'
+                    RuleClass = 'Documented'
+                    HardTrigger = $false
+                    Hypothesis = $false
+                    EvidenceGap = 'None'
+                    Operator = 'EvidenceKindPresent'
+                    Value = 'synthetic-medium-kind-never-collected'
+                    FindingDescription = 'Synthetic medium-severity condition.'
+                    Impact = 'Synthetic medium-severity impact.'
+                    RecommendationText = 'Review the synthetic medium-severity condition.'
+                    ValidationMethod = 'Verify the synthetic medium-severity evidence.'
+                },
+                [ordered]@{
+                    RuleId = 'SYNTHETIC-ADVISORY-LEGACY'
+                    Title = 'Synthetic legacy rule metadata'
+                    Severity = 'Low'
+                    RuleClass = 'Documented'
+                    HardTrigger = $false
+                    Hypothesis = $false
+                    EvidenceGap = 'None'
+                    Operator = 'EvidenceKindPresent'
+                    Value = 'synthetic-legacy-kind-never-collected'
+                    FindingDescription = 'Synthetic legacy condition.'
+                    RecommendationText = 'Review the synthetic legacy condition.'
+                },
+                [ordered]@{
+                    RuleId = 'SYNTHETIC-ADVISORY-INFORMATIONAL'
+                    Title = 'Synthetic informational exception'
+                    Severity = 'Informational'
+                    RuleClass = 'Documented'
+                    HardTrigger = $false
+                    Hypothesis = $false
+                    EvidenceGap = 'None'
+                    Operator = 'EvidenceKindPresent'
+                    Value = 'synthetic-informational-kind-never-collected'
+                    FindingDescription = 'Synthetic informational condition.'
+                    Impact = 'Synthetic informational impact.'
+                    RecommendationText = 'Review the synthetic informational condition.'
+                    ValidationMethod = 'Verify the synthetic informational evidence.'
                 }
             )
         }
@@ -1620,10 +2476,40 @@ Describe 'Offline evidence package' {
             Should -BeTrue
         Test-Json -LiteralPath $recommendationsPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/recommendations.schema.json') |
             Should -BeTrue
-        $findings.Findings.Count | Should -Be 2
-        $recommendations.Recommendations.Count | Should -Be 2
-        $recommendations.Recommendations[0].Priority | Should -Be 'P1'
-        $recommendations.Recommendations[0].ReviewStatus | Should -Be 'HumanReviewRequired'
+        $findings.Findings.Count | Should -Be 8
+        $recommendations.Recommendations.Count | Should -Be 8
+        $unsafeFinding = $findings.Findings | Where-Object RuleId -eq 'SYNTHETIC-ADVISORY'
+        $unsafeRecommendation = $recommendations.Recommendations | Where-Object RuleId -eq 'SYNTHETIC-ADVISORY'
+        $legacyFinding = $findings.Findings | Where-Object RuleId -eq 'SYNTHETIC-ADVISORY-LEGACY' | Select-Object -First 1
+        $unsafeFinding[0].Impact | Should -Be '<script>alert(3)</script>'
+        $unsafeFinding[0].Owner | Should -Be 'Unassigned'
+        $unsafeFinding[0].ValidationMethod | Should -Be '=HYPERLINK("https://example.invalid","verify")'
+        $unsafeRecommendation[0].Priority | Should -Be 'P1'
+        $unsafeRecommendation[0].Owner | Should -Be 'Unassigned'
+        $unsafeRecommendation[0].ValidationMethod | Should -Be '=HYPERLINK("https://example.invalid","verify")'
+        $unsafeRecommendation[0].ReviewStatus | Should -Be 'HumanReviewRequired'
+        $legacyFinding.Impact | Should -Be 'Operational impact is not established by this coverage finding; review the cited evidence.'
+        $legacyFinding.ValidationMethod | Should -Be 'Confirm the rule condition using its cited same-server evidence and approved read-only collection status.'
+        $priorityByRule = @{}
+        foreach ($recommendation in $recommendations.Recommendations) {
+            $priorityByRule[[string]$recommendation.RuleId] = [string]$recommendation.Priority
+        }
+        $priorityByRule['SYNTHETIC-ADVISORY'] | Should -Be 'P1'
+        $priorityByRule['SYNTHETIC-ADVISORY-MEDIUM'] | Should -Be 'P2'
+        $priorityByRule['SYNTHETIC-ADVISORY-LEGACY'] | Should -Be 'P3'
+        $priorityByRule['SYNTHETIC-ADVISORY-INFORMATIONAL'] | Should -Be 'P4'
+        $ruleResultsPath = Join-Path $packageRoot 'normalized/1.0.0/rule-results.json'
+        $ruleResults = Get-Content -LiteralPath $ruleResultsPath -Raw | ConvertFrom-Json
+        $ruleResults.Results[0].Impact | Should -Be '<script>alert(3)</script>'
+        $ruleResults.Results[0].ValidationMethod | Should -Be '=HYPERLINK("https://example.invalid","verify")'
+        $exceptionPath = Join-Path $packageRoot 'reports/exception-register.csv'
+        $exceptionRows = @(Import-Csv -LiteralPath $exceptionPath)
+        $exceptionRows.Count | Should -Be 8
+        $exceptionRows[0].Priority | Should -Be 'P1'
+        $exceptionRows[0].Owner | Should -Be 'Unassigned'
+        $exceptionRows[0].Status | Should -Be 'HumanReviewRequired'
+        $exceptionRows[0].RecommendationText | Should -Be "'=HYPERLINK(`"https://example.invalid`",`"click`")"
+        $exceptionRows[0].ValidationMethod | Should -Be "'=HYPERLINK(`"https://example.invalid`",`"verify`")"
         $findings.Findings[0].EvidenceIds.Count | Should -BeGreaterThan 0
         $firstIds = @($findings.Findings | ForEach-Object FindingId)
         $firstRun.Findings.Status | Should -Be 'Succeeded'
@@ -1631,14 +2517,35 @@ Describe 'Offline evidence package' {
         $secondRun = Invoke-SsasHealthBaseline -PackageRoot $packageRoot -RulesPath $rulesPath
         $secondFindings = Get-Content -LiteralPath $findingsPath -Raw | ConvertFrom-Json
         @($secondFindings.Findings | ForEach-Object FindingId) | Should -Be $firstIds
-        $secondRun.Findings.RecommendationCount | Should -Be 2
+        $secondRun.Findings.RecommendationCount | Should -Be 8
 
         $html = Get-Content -LiteralPath (Join-Path $packageRoot 'reports/assessment-review.html') -Raw
+        $html | Should -Match 'Observed evidence, derived measurements, rule evaluation and diagnostic inference are separate\.'
         $html.Contains('&lt;script&gt;alert(1)&lt;/script&gt;') | Should -BeTrue
         $html.Contains('&lt;img src=x onerror=alert(2)&gt;') | Should -BeTrue
+        $exceptionHtml = Get-Content -LiteralPath (Join-Path $packageRoot 'reports/exception-register.html') -Raw
+        $exceptionHtml.Contains('&lt;script&gt;alert(3)&lt;/script&gt;') | Should -BeTrue
+        $exceptionHtml.Contains('<script>alert(3)</script>') | Should -BeFalse
         $html.Contains('<script>alert(1)</script>') | Should -BeFalse
         $csv = Import-Csv -LiteralPath (Join-Path $packageRoot 'reports/recommendations-register.csv')
         $csv[0].Text | Should -Be "'=HYPERLINK(`"https://example.invalid`",`"click`")"
+
+        $originalFindingsJson = Get-Content -LiteralPath $findingsPath -Raw
+        $tamperedFindings = $originalFindingsJson | ConvertFrom-Json -AsHashtable
+        $tamperedFindings.Findings[0].Impact = 'SYNTHETIC-TAMPERED-IMPACT'
+        $tamperedFindings | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $findingsPath -Encoding utf8
+        { Publish-SsasHealthHealthReport -PackageRoot $packageRoot } |
+            Should -Throw '*Finding does not match its verified server rule result*'
+        $originalFindingsJson | Set-Content -LiteralPath $findingsPath -Encoding utf8
+
+        $originalRecommendationsJson = Get-Content -LiteralPath $recommendationsPath -Raw
+        $tamperedRecommendations = $originalRecommendationsJson | ConvertFrom-Json -AsHashtable
+        $tamperedRecommendations.Recommendations[0].ValidationMethod = 'SYNTHETIC-TAMPERED-VALIDATION'
+        $tamperedRecommendations | ConvertTo-Json -Depth 50 |
+            Set-Content -LiteralPath $recommendationsPath -Encoding utf8
+        { Publish-SsasHealthHealthReport -PackageRoot $packageRoot } |
+            Should -Throw '*Recommendation does not match its finding*'
+        $originalRecommendationsJson | Set-Content -LiteralPath $recommendationsPath -Encoding utf8
     }
 
     It 'rejects rule results containing fabricated evidence references' {
@@ -1668,6 +2575,134 @@ Describe 'Offline evidence package' {
     }
 }
 
+Describe 'Operator assessment context' {
+    It 'hashes only approved context, independent of order and endpoint identities' {
+        $inventory = @(
+            [pscustomobject]@{
+                ServerId = 'SYN-CONTEXT-A'
+                HostName = 'synthetic-host-a'
+                Owner = 'Synthetic Owner Canary'
+                Environment = 'Synthetic'
+                Criticality = 'Tier-1'
+                SlaProcessingWindow = 'Synthetic 24x7'
+                TimeZone = 'UTC'
+                SsasMode = 'Tabular'
+                ProcessingWindowStart = '01:00'
+                ProcessingWindowEnd = '05:00'
+            },
+            [pscustomobject]@{
+                ServerId = 'SYN-CONTEXT-B'
+                HostName = 'synthetic-host-b'
+                Owner = ''
+                Environment = ''
+                Criticality = ''
+                SlaProcessingWindow = ''
+                TimeZone = ''
+                SsasMode = ''
+                ProcessingWindowStart = ''
+                ProcessingWindowEnd = ''
+            }
+        )
+        $module = Get-Module SSAS.HealthCheck
+        $hash = & $module { param($Rows) Get-SsasHealthAssessmentContextSha256 -Inventory $Rows } $inventory
+        $reordered = @($inventory[1], $inventory[0])
+        $reordered[1].HostName = 'different-host-name'
+        $sameHash = & $module { param($Rows) Get-SsasHealthAssessmentContextSha256 -Inventory $Rows } $reordered
+
+        $hash | Should -Match '^[0-9a-f]{64}$'
+        $sameHash | Should -Be $hash
+        $hash | Should -Not -Match 'Synthetic Owner Canary|synthetic-host-a'
+    }
+
+    It 'verifies external scoring context and exposes only Tier-1 modifiers' {
+        $packageRoot = Join-Path $TestDrive 'ScoringContextPackage'
+        $null = New-Item -ItemType Directory -Path $packageRoot -Force
+        $inventoryPath = Join-Path $TestDrive 'scoring-context-inventory.csv'
+        @(
+            [pscustomobject]@{
+                ServerId = 'SYN-CONTEXT-TIER1'
+                InstanceId = 'instance-0001'
+                Platform = 'OnPremises'
+                Criticality = 'Tier-1'
+            }
+            [pscustomobject]@{
+                ServerId = 'SYN-CONTEXT-TIER2'
+                InstanceId = 'instance-0002'
+                Platform = 'AzureVM'
+                Criticality = 'Tier-2'
+            }
+        ) | Export-Csv -LiteralPath $inventoryPath -NoTypeInformation -Encoding utf8
+        $inventory = @(Import-Csv -LiteralPath $inventoryPath)
+        $module = Get-Module SSAS.HealthCheck
+        $contextHash = & $module {
+            param($Rows)
+            Get-SsasHealthAssessmentContextSha256 -Inventory $Rows
+        } $inventory
+        [ordered]@{
+            PackageSchemaVersion = '1.0.0'
+            PackageVersion = '0.1.0'
+            RunId = 'scoring-context-001'
+            AssessmentContextSha256 = $contextHash
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Encoding utf8
+
+        $modifiers = & $module {
+            param($Root, $ContextPath)
+            Get-SsasHealthCriticalityModifier -PackageRoot $Root -AssessmentContextPath $ContextPath
+        } $packageRoot $inventoryPath
+        $modifiers['SYN-CONTEXT-TIER1'] | Should -Be 2
+        $modifiers.ContainsKey('SYN-CONTEXT-TIER2') | Should -BeFalse
+        ($modifiers | ConvertTo-Json -Compress) | Should -Not -Match 'Tier-1|Tier-2|synthetic-host'
+
+        {
+            & $module {
+                param($Root)
+                Get-SsasHealthCriticalityModifier -PackageRoot $Root
+            } $packageRoot
+        } | Should -Throw '*AssessmentContextPath is required*'
+
+        $packageInventoryPath = Join-Path $packageRoot 'inventory.csv'
+        Copy-Item -LiteralPath $inventoryPath -Destination $packageInventoryPath
+        {
+            & $module {
+                param($Root, $ContextPath)
+                Get-SsasHealthCriticalityModifier -PackageRoot $Root -AssessmentContextPath $ContextPath
+            } $packageRoot $packageInventoryPath
+        } | Should -Throw '*outside the evidence package*'
+
+        $package = Get-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Raw | ConvertFrom-Json
+        $package.AssessmentContextSha256 = '0' * 64
+        $package | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $packageRoot 'package.json') -Encoding utf8
+        {
+            & $module {
+                param($Root, $ContextPath)
+                Get-SsasHealthCriticalityModifier -PackageRoot $Root -AssessmentContextPath $ContextPath
+            } $packageRoot $inventoryPath
+        } | Should -Throw '*does not match the hash recorded*'
+    }
+
+    It 'returns null when every optional context field is absent or blank' {
+        $rows = @([pscustomobject]@{ ServerId = 'SYN-CONTEXT-EMPTY' })
+        $module = Get-Module SSAS.HealthCheck
+
+        & $module { param($Rows) Get-SsasHealthAssessmentContextSha256 -Inventory $Rows } $rows |
+            Should -BeNullOrEmpty
+    }
+
+    It 'rejects incomplete or malformed processing windows and control characters' {
+        $module = Get-Module SSAS.HealthCheck
+        foreach ($row in @(
+                [pscustomobject]@{ ServerId = 'SYN-CONTEXT-01'; ProcessingWindowStart = '01:00' },
+                [pscustomobject]@{ ServerId = 'SYN-CONTEXT-02'; ProcessingWindowStart = '24:00'; ProcessingWindowEnd = '05:00' },
+                [pscustomobject]@{ ServerId = 'SYN-CONTEXT-03'; Owner = "Synthetic`nOwner" },
+                [pscustomobject]@{ ServerId = 'SYN-CONTEXT-04'; Owner = ('x' * 257) }
+            )) {
+            {
+                & $module { param($Rows) Get-SsasHealthAssessmentContextSha256 -Inventory $Rows } @($row)
+            } | Should -Throw
+        }
+    }
+}
+
 Describe 'Read-only SSAS DMV collector' {
     BeforeAll {
         function global:Invoke-ASCmd {
@@ -1687,6 +2722,9 @@ Describe 'Read-only SSAS DMV collector' {
                 param($Server, $ServerId, $InstanceId, $RunId, $OutputRoot, $Credential, $Confirm, $ErrorAction)
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/ssas/dmv"
                 $null = New-Item -ItemType Directory -Path $path -Force
+                [pscustomobject]@{ Status = 'Succeeded' }
+            }
+            Mock -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck {
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
@@ -1714,7 +2752,13 @@ Describe 'Read-only SSAS DMV collector' {
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthSqlAgentEvidence -ModuleName SSAS.HealthCheck {
-                param($OutputRoot, $RunId, $ServerId, $InstanceId)
+                param($OutputRoot, $RunId, $ServerId, $InstanceId, $HistoryStartDate, $HistoryEndDate, $MaximumHistoryRows, $TimeZoneId)
+                if ($HistoryStartDate -ne '2026-01-01' -or $HistoryEndDate -ne '2026-01-31' -or $MaximumHistoryRows -ne 25) {
+                    throw [System.InvalidOperationException]::new('Synthetic SQL Agent history settings were not forwarded.')
+                }
+                if ($TimeZoneId -ne 'UTC') {
+                    throw [System.InvalidOperationException]::new('Synthetic SQL Agent time zone was not forwarded.')
+                }
                 $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/jobs"
                 $null = New-Item -ItemType Directory -Path $path -Force
                 $queries = foreach ($queryId in @('jobs', 'schedules', 'latest-history')) {
@@ -1765,13 +2809,17 @@ Describe 'Read-only SSAS DMV collector' {
                 -RunId 'direct-001' `
                 -PackageRoot $packageRoot `
                 -SqlAgentServer 'synthetic-engine' `
+                -SqlAgentTimeZoneId 'UTC' `
+                -SqlAgentHistoryStartDate '2026-01-01' `
+                -SqlAgentHistoryEndDate '2026-01-31' `
+                -SqlAgentHistoryMaximumRows 25 `
                 -ApproveDeepDivePerfMon `
                 -DeepDiveDurationSeconds 2 `
                 -DeepDiveSampleIntervalSeconds 1 `
                 -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
 
             $result.Status | Should -Be 'Partial'
-            $result.Collectors.Count | Should -Be 5
+            $result.Collectors.Count | Should -Be 6
             @($result.Collectors | Where-Object Status -ne 'Succeeded').Count |
                 Should -Be 0 -Because ($result.Collectors | ConvertTo-Json -Compress)
             $result.Assessment.Completeness | Should -Be 'Incomplete'
@@ -1783,6 +2831,7 @@ Describe 'Read-only SSAS DMV collector' {
                 ConvertFrom-Json
             $runStatus.Status | Should -Be 'Succeeded'
             ($runStatus.Collectors | Where-Object Collector -eq 'SSASDmv').Status | Should -Be 'Succeeded'
+            ($runStatus.Collectors | Where-Object Collector -eq 'SSASConfig').Status | Should -Be 'Succeeded'
             ($runStatus.Collectors | Where-Object Collector -eq 'PerfMon').Status | Should -Be 'Succeeded'
             ($runStatus.Collectors | Where-Object Collector -eq 'DeepDivePerfMon').Status | Should -Be 'Succeeded'
             ($runStatus.Collectors | Where-Object Collector -eq 'SQLAgent').Status | Should -Be 'Succeeded'
@@ -1792,6 +2841,9 @@ Describe 'Read-only SSAS DMV collector' {
         It 'records a collector failure and continues with the remaining collector' {
             Mock -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck {
                 throw [System.InvalidOperationException]::new('Synthetic collector failure.')
+            }
+            Mock -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck {
+                [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
                 param($OutputRoot, $RunId, $ServerId, $InstanceId)
@@ -1843,6 +2895,7 @@ Describe 'Read-only SSAS DMV collector' {
 
         It 'does not initialize a package or call collectors under WhatIf' {
             Mock -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck
+            Mock -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck
             Mock -CommandName Get-SsasHealthWindowsPerfCounterEvidence -ModuleName SSAS.HealthCheck
             Mock -CommandName Get-SsasHealthSqlAgentEvidence -ModuleName SSAS.HealthCheck
@@ -1861,6 +2914,7 @@ Describe 'Read-only SSAS DMV collector' {
 
             $result.Status | Should -Be 'NotStarted'
             Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 0
+            Should -Invoke -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck -Times 0
             Should -Invoke -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck -Times 0
             Should -Invoke -CommandName Get-SsasHealthWindowsPerfCounterEvidence -ModuleName SSAS.HealthCheck -Times 0
             Should -Invoke -CommandName Get-SsasHealthSqlAgentEvidence -ModuleName SSAS.HealthCheck -Times 0
@@ -1880,6 +2934,9 @@ Describe 'Read-only SSAS DMV collector' {
                     }
                     $path = Join-Path $OutputRoot "runs/$RunId/$ServerId/ssas/dmv"
                     $null = New-Item -ItemType Directory -Path $path -Force
+                    [pscustomobject]@{ Status = 'Succeeded' }
+                }
+                Mock -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck {
                     [pscustomobject]@{ Status = 'Succeeded' }
                 }
                 Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
@@ -1912,10 +2969,260 @@ Describe 'Read-only SSAS DMV collector' {
                 $script:EstateDmvFailureServer = $null
             }
 
+            It 'rejects missing inputs, invalid targets, and unapproved optional credentials before creating an estate package' {
+                $rulesPath = Join-Path $PSScriptRoot '../config/rules/baseline.json'
+                $inventoryPath = Join-Path $TestDrive 'estate-preflight-inventory.csv'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-PREFLIGHT-01')
+                $parameters = @{
+                    InventoryPath = $inventoryPath
+                    RunId = 'estate-preflight'
+                    PackageRoot = Join-Path $TestDrive 'EstatePreflight'
+                    RulesPath = $rulesPath
+                    Confirm = $false
+                }
+
+                $missingRules = $parameters.Clone()
+                $missingRules.RulesPath = Join-Path $TestDrive 'missing-estate-rules.json'
+                { Invoke-SsasHealthEstateBaseline @missingRules } |
+                    Should -Throw '*Required estate input file is missing*'
+
+                $invalidRows = @(Import-Csv -LiteralPath $inventoryPath)
+                $invalidRows[0].HostName = "synthetic-host`ninvalid"
+                $invalidRows | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
+                { Invoke-SsasHealthEstateBaseline @parameters } |
+                    Should -Throw '*Estate inventory contains an invalid target*'
+
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-PREFLIGHT-01')
+                $credential = [System.Management.Automation.PSCredential]::new(
+                    'synthetic-user',
+                    (ConvertTo-SecureString 'synthetic-password' -AsPlainText -Force)
+                )
+                $credentialParameters = $parameters.Clone()
+                $credentialParameters.SqlAgentCredential = $credential
+                { Invoke-SsasHealthEstateBaseline @credentialParameters } |
+                    Should -Throw '*SqlAgentCredential requires at least one explicit SqlAgentServer*'
+
+                $historyParameters = $parameters.Clone()
+                $historyParameters.SqlAgentHistoryStartDate = '2026-01-01'
+                { Invoke-SsasHealthEstateBaseline @historyParameters } |
+                    Should -Throw '*SQL Agent history options require at least one explicit SqlAgentServer*'
+
+                $xeventParameters = $parameters.Clone()
+                $xeventParameters.XEventSqlServerCredential = $credential
+                { Invoke-SsasHealthEstateBaseline @xeventParameters } |
+                    Should -Throw '*XEventSqlServerCredential requires explicit -ApproveXEventCapture*'
+
+                Test-Path -LiteralPath $parameters.PackageRoot | Should -BeFalse
+                Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 0
+            }
+
+            It 'rejects unsafe package locations and missing or invalid resume checkpoints before collection' {
+                $rulesPath = Join-Path $PSScriptRoot '../config/rules/baseline.json'
+                $inventoryPath = Join-Path $TestDrive 'estate-resume-preflight-inventory.csv'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-RESUME-PREFLIGHT')
+                $parameters = @{
+                    InventoryPath = $inventoryPath
+                    RunId = 'estate-resume-preflight'
+                    PackageRoot = Join-Path $TestDrive 'EstateResumePreflight'
+                    RulesPath = $rulesPath
+                    Confirm = $false
+                }
+
+                $fileRoot = Join-Path $TestDrive 'EstateRootIsFile'
+                'synthetic file' | Set-Content -LiteralPath $fileRoot
+                $fileRootParameters = $parameters.Clone()
+                $fileRootParameters.PackageRoot = $fileRoot
+                { Invoke-SsasHealthEstateBaseline @fileRootParameters } |
+                    Should -Throw '*PackageRoot exists but is not a directory*'
+
+                $logsRoot = Join-Path $TestDrive 'EstateLogsIsFile'
+                $null = New-Item -ItemType Directory -Path $logsRoot
+                'synthetic file' | Set-Content -LiteralPath (Join-Path $logsRoot 'logs')
+                $logsParameters = $parameters.Clone()
+                $logsParameters.PackageRoot = $logsRoot
+                { Invoke-SsasHealthEstateBaseline @logsParameters } |
+                    Should -Throw '*Estate logs path cannot be a non-directory*'
+
+                $missingCheckpointRoot = Join-Path $TestDrive 'EstateCheckpointMissing'
+                $null = New-Item -ItemType Directory -Path (Join-Path $missingCheckpointRoot 'logs') -Force
+                $missingCheckpointParameters = $parameters.Clone()
+                $missingCheckpointParameters.PackageRoot = $missingCheckpointRoot
+                $missingCheckpointParameters.Resume = $true
+                { Invoke-SsasHealthEstateBaseline @missingCheckpointParameters } |
+                    Should -Throw '*Resume requires an existing estate-state.json checkpoint*'
+
+                $invalidCheckpointRoot = Join-Path $TestDrive 'EstateCheckpointInvalid'
+                $invalidLogs = Join-Path $invalidCheckpointRoot 'logs'
+                $null = New-Item -ItemType Directory -Path $invalidLogs -Force
+                '{}' | Set-Content -LiteralPath (Join-Path $invalidLogs 'estate-state.json')
+                $invalidCheckpointParameters = $parameters.Clone()
+                $invalidCheckpointParameters.PackageRoot = $invalidCheckpointRoot
+                $invalidCheckpointParameters.Resume = $true
+                Mock -CommandName Test-Json -ModuleName SSAS.HealthCheck { $false }
+                { Invoke-SsasHealthEstateBaseline @invalidCheckpointParameters } |
+                    Should -Throw '*Estate resume state does not match its schema*'
+
+                Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 0
+            }
+
+            It 'validates resume package privacy, aliases, server sets, required files, and package metadata' {
+                $estateRoot = Join-Path $TestDrive 'EstateResumeValidation'
+                $inventoryPath = Join-Path $TestDrive 'estate-resume-validation.csv'
+                $rulesPath = Join-Path $PSScriptRoot '../config/rules/baseline.json'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-RESUME-VALIDATION')
+                $result = Invoke-SsasHealthEstateBaseline `
+                    -InventoryPath $inventoryPath `
+                    -RunId 'estate-resume-validation' `
+                    -PackageRoot $estateRoot `
+                    -RulesPath $rulesPath `
+                    -Confirm:$false
+
+                $packageInventoryPath = Join-Path $estateRoot 'inventory.csv'
+                $statePath = $result.ResumeStatePath
+                $packagePath = Join-Path $estateRoot 'package.json'
+                $originalInventory = [System.IO.File]::ReadAllText($packageInventoryPath)
+                $originalState = [System.IO.File]::ReadAllText($statePath)
+                $originalPackage = [System.IO.File]::ReadAllText($packagePath)
+                $resumeParameters = @{
+                    InventoryPath = $inventoryPath
+                    RunId = 'estate-resume-validation'
+                    PackageRoot = $estateRoot
+                    RulesPath = $rulesPath
+                    Resume = $true
+                    Confirm = $false
+                }
+                try {
+                    $packageInventory = @(Import-Csv -LiteralPath $packageInventoryPath)
+                    $packageInventory[0] | Add-Member -NotePropertyName OperatorHost -NotePropertyValue 'synthetic-only'
+                    $packageInventory | Export-Csv -LiteralPath $packageInventoryPath -Encoding utf8
+                    { Invoke-SsasHealthEstateBaseline @resumeParameters } |
+                        Should -Throw '*Resume package inventory contains fields outside the privacy allowlist*'
+                    [System.IO.File]::WriteAllText($packageInventoryPath, $originalInventory)
+
+                    $packageInventory = @(Import-Csv -LiteralPath $packageInventoryPath)
+                    $packageInventory[0].InstanceId = 'synthetic-real-instance'
+                    $packageInventory | Export-Csv -LiteralPath $packageInventoryPath -Encoding utf8
+                    { Invoke-SsasHealthEstateBaseline @resumeParameters } |
+                        Should -Throw '*Resume package inventory contains an invalid opaque instance alias*'
+                    [System.IO.File]::WriteAllText($packageInventoryPath, $originalInventory)
+
+                    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+                    $state.Servers[0].ServerId = 'SYN-RESUME-OTHER'
+                    $state | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $statePath -Encoding utf8
+                    { Invoke-SsasHealthEstateBaseline @resumeParameters } |
+                        Should -Throw '*Resume inventory server set differs from the checkpoint*'
+                    [System.IO.File]::WriteAllText($statePath, $originalState)
+
+                    Remove-Item -LiteralPath $packagePath -Force
+                    { Invoke-SsasHealthEstateBaseline @resumeParameters } |
+                        Should -Throw '*Resume package file is missing or unsafe*'
+                    [System.IO.File]::WriteAllText($packagePath, $originalPackage)
+
+                    $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json -AsHashtable
+                    $package.RunId = 'estate-resume-other-run'
+                    $package | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $packagePath -Encoding utf8
+                    { Invoke-SsasHealthEstateBaseline @resumeParameters } |
+                        Should -Throw '*Resume package metadata does not match the estate run*'
+                }
+                finally {
+                    [System.IO.File]::WriteAllText($packageInventoryPath, $originalInventory)
+                    [System.IO.File]::WriteAllText($statePath, $originalState)
+                    [System.IO.File]::WriteAllText($packagePath, $originalPackage)
+                }
+
+                Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 1 -Exactly
+            }
+
+            It 'releases the estate run lock when package sealing fails' {
+                $estateRoot = Join-Path $TestDrive 'EstateSealFailure'
+                $inventoryPath = Join-Path $TestDrive 'estate-seal-failure.csv'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-SEAL-FAILURE')
+                Mock -CommandName New-SsasHealthEvidenceManifest -ModuleName SSAS.HealthCheck {
+                    throw [System.InvalidOperationException]::new('Synthetic manifest seal failure.')
+                }
+
+                {
+                    Invoke-SsasHealthEstateBaseline `
+                        -InventoryPath $inventoryPath `
+                        -RunId 'estate-seal-failure' `
+                        -PackageRoot $estateRoot `
+                        -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                        -Confirm:$false
+                } | Should -Throw '*Synthetic manifest seal failure*'
+
+                $lockPath = Join-Path $estateRoot 'logs/estate-run.lock'
+                $lockStream = [System.IO.File]::Open(
+                    $lockPath,
+                    [System.IO.FileMode]::OpenOrCreate,
+                    [System.IO.FileAccess]::ReadWrite,
+                    [System.IO.FileShare]::None
+                )
+                $lockStream.Dispose()
+                Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 1 -Exactly
+            }
+
+            It 'forwards bounded SQL Agent history settings to explicit estate targets' {
+                $estateRoot = Join-Path $TestDrive 'EstateSqlAgentHistory'
+                $inventoryPath = Join-Path $TestDrive 'estate-sql-agent-history.csv'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-ESTATE-SQL-01')
+                $inventory = @(Import-Csv -LiteralPath $inventoryPath)
+                $inventory[0].SqlAgentServer = 'synthetic-engine'
+                $inventory[0] | Add-Member -NotePropertyName SqlAgentTimeZoneId -NotePropertyValue 'UTC' -Force
+                $inventory | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
+                $script:observedSqlAgentHistory = $null
+                Mock -CommandName Get-SsasHealthSqlAgentEvidence -ModuleName SSAS.HealthCheck {
+                    param($SqlServerInstance, $ServerId, $HistoryStartDate, $HistoryEndDate, $MaximumHistoryRows, $TimeZoneId)
+                    $script:observedSqlAgentHistory = [pscustomobject]@{
+                        SqlServerInstance = $SqlServerInstance
+                        ServerId = $ServerId
+                        StartDate = $HistoryStartDate
+                        EndDate = $HistoryEndDate
+                        MaximumRows = $MaximumHistoryRows
+                        TimeZoneId = $TimeZoneId
+                    }
+                    [pscustomobject]@{ Status = 'Succeeded' }
+                }
+
+                $null = Invoke-SsasHealthEstateBaseline `
+                    -InventoryPath $inventoryPath `
+                    -RunId 'estate-sql-agent-history-001' `
+                    -PackageRoot $estateRoot `
+                    -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                    -SqlAgentHistoryStartDate '2026-01-01' `
+                    -SqlAgentHistoryEndDate '2026-01-31' `
+                    -SqlAgentHistoryMaximumRows 77 `
+                    -Confirm:$false
+
+                $script:observedSqlAgentHistory.SqlServerInstance | Should -Be 'synthetic-engine'
+                $script:observedSqlAgentHistory.ServerId | Should -Be 'SYN-ESTATE-SQL-01'
+                $script:observedSqlAgentHistory.StartDate | Should -Be '2026-01-01'
+                $script:observedSqlAgentHistory.EndDate | Should -Be '2026-01-31'
+                $script:observedSqlAgentHistory.MaximumRows | Should -Be 77
+                $script:observedSqlAgentHistory.TimeZoneId | Should -Be 'UTC'
+            }
+
             It 'collects multiple servers into one package and skips hash-verified completed servers on resume' {
                 $estateRoot = Join-Path $TestDrive 'EstateBaseline'
                 $inventoryPath = Join-Path $TestDrive 'estate-inventory.csv'
                 New-SyntheticEstateInventory -Path $inventoryPath
+                $operatorInventory = @(Import-Csv -LiteralPath $inventoryPath)
+                foreach ($row in $operatorInventory) {
+                    foreach ($field in @(
+                            'Environment', 'Owner', 'Criticality', 'SlaProcessingWindow',
+                            'TimeZone', 'SsasMode', 'ProcessingWindowStart', 'ProcessingWindowEnd'
+                        )) {
+                        $row | Add-Member -NotePropertyName $field -NotePropertyValue ''
+                    }
+                }
+                $operatorInventory[0].Environment = 'Synthetic'
+                $operatorInventory[0].Owner = 'SYNTHETIC_OWNER_CANARY'
+                $operatorInventory[0].Criticality = 'Tier-1'
+                $operatorInventory[0].SlaProcessingWindow = 'Synthetic 24x7'
+                $operatorInventory[0].TimeZone = 'UTC'
+                $operatorInventory[0].SsasMode = 'Tabular'
+                $operatorInventory[0].ProcessingWindowStart = '01:00'
+                $operatorInventory[0].ProcessingWindowEnd = '05:00'
+                $operatorInventory | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
 
                 $result = Invoke-SsasHealthEstateBaseline `
                     -InventoryPath $inventoryPath `
@@ -1935,6 +3242,15 @@ Describe 'Read-only SSAS DMV collector' {
                     Should -Be 0
                 Test-Json -LiteralPath $result.ResumeStatePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/estate-run-state.schema.json') |
                     Should -BeTrue
+                $packagePath = Join-Path $estateRoot 'package.json'
+                $package = Get-Content -LiteralPath $packagePath -Raw | ConvertFrom-Json
+                $state = Get-Content -LiteralPath $result.ResumeStatePath -Raw | ConvertFrom-Json
+                $package.AssessmentContextSha256 | Should -Match '^[0-9a-f]{64}$'
+                $state.AssessmentContextSha256 | Should -Be $package.AssessmentContextSha256
+                (Get-Content -LiteralPath $packagePath -Raw) | Should -Not -Match 'SYNTHETIC_OWNER_CANARY|Synthetic 24x7'
+                (Get-Content -LiteralPath $result.ResumeStatePath -Raw) | Should -Not -Match 'SYNTHETIC_OWNER_CANARY|Synthetic 24x7'
+                $packageInventory = @(Import-Csv -LiteralPath (Join-Path $estateRoot 'inventory.csv'))
+                @($packageInventory[0].PSObject.Properties.Name) | Should -Be @('ServerId', 'InstanceId', 'Platform')
                 $manifest = Get-Content -LiteralPath (Join-Path $estateRoot 'manifest.json') -Raw | ConvertFrom-Json
                 @($manifest.Artifacts | Where-Object ServerId -eq 'SYN-ESTATE-01').Count | Should -BeGreaterThan 0
                 @($manifest.Artifacts | Where-Object ServerId -eq 'SYN-ESTATE-02').Count | Should -BeGreaterThan 0
@@ -1951,6 +3267,39 @@ Describe 'Read-only SSAS DMV collector' {
                 $resumed.SkippedServerCount | Should -Be 2
                 Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 2
 
+                $originalPackageJson = [System.IO.File]::ReadAllText($packagePath)
+                try {
+                    $changedPackage = $package | Select-Object *
+                    $changedPackage.AssessmentContextSha256 = '0' * 64
+                    $changedPackage | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $packagePath -Encoding utf8
+                    {
+                        Invoke-SsasHealthEstateBaseline `
+                            -InventoryPath $inventoryPath `
+                            -RunId 'estate-run-001' `
+                            -PackageRoot $estateRoot `
+                            -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                            -Resume `
+                            -Confirm:$false
+                    } | Should -Throw '*Resume assessment context differs from package metadata*'
+                }
+                finally {
+                    [System.IO.File]::WriteAllText($packagePath, $originalPackageJson)
+                }
+
+                $changedContextPath = Join-Path $TestDrive 'estate-context-changed.csv'
+                $changedContext = @(Import-Csv -LiteralPath $inventoryPath)
+                $changedContext[0].Owner = 'SYNTHETIC_OWNER_CHANGED'
+                $changedContext | Export-Csv -LiteralPath $changedContextPath -Encoding utf8
+                {
+                    Invoke-SsasHealthEstateBaseline `
+                        -InventoryPath $changedContextPath `
+                        -RunId 'estate-run-001' `
+                        -PackageRoot $estateRoot `
+                        -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                        -Resume `
+                        -Confirm:$false
+                } | Should -Throw '*Resume assessment context differs from the checkpointed run*'
+
                 $artifact = $manifest.Artifacts | Where-Object { $_.ServerId -eq 'SYN-ESTATE-01' -and $_.RelativePath -like '*/host-config.json' } |
                     Select-Object -First 1
                 'changed synthetic data' | Set-Content -LiteralPath (Join-Path $estateRoot $artifact.RelativePath)
@@ -1965,8 +3314,7 @@ Describe 'Read-only SSAS DMV collector' {
                 } | Should -Throw '*Resume artifact changed*'
 
                 $changedInventoryPath = Join-Path $TestDrive 'estate-inventory-changed.csv'
-                New-SyntheticEstateInventory -Path $changedInventoryPath
-                $changedRows = Import-Csv -LiteralPath $changedInventoryPath
+                $changedRows = @(Import-Csv -LiteralPath $inventoryPath)
                 $changedRows[0].HostName = 'synthetic-changed-host'
                 $changedRows | Export-Csv -LiteralPath $changedInventoryPath -Encoding utf8
                 {
@@ -2009,6 +3357,69 @@ Describe 'Read-only SSAS DMV collector' {
                 $resumed.SkippedServerCount | Should -Be 1
                 ($resumed.Servers | Where-Object ServerId -eq 'SYN-ESTATE-02').Status | Should -Be 'Succeeded'
                 Should -Invoke -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck -Times 3
+            }
+
+            It 'recovers Resetting checkpoints with the server directory present or already removed' {
+                foreach ($removeDirectoryBeforeResume in @($false, $true)) {
+                    $suffix = if ($removeDirectoryBeforeResume) { 'DirectoryRemoved' } else { 'DirectoryPresent' }
+                    $runId = "estate-reset-$($removeDirectoryBeforeResume.ToString().ToLowerInvariant())"
+                    $estateRoot = Join-Path $TestDrive "EstateReset$suffix"
+                    $inventoryPath = Join-Path $TestDrive "estate-reset-$suffix.csv"
+                    $script:EstateDmvFailureServer = 'SYN-ESTATE-02'
+                    New-SyntheticEstateInventory -Path $inventoryPath
+
+                    $firstRun = Invoke-SsasHealthEstateBaseline `
+                        -InventoryPath $inventoryPath `
+                        -RunId $runId `
+                        -PackageRoot $estateRoot `
+                        -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                        -Confirm:$false
+                    $firstRun.Status | Should -Be 'Partial'
+
+                    $statePath = Join-Path $estateRoot 'logs/estate-state.json'
+                    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json -AsHashtable
+                    $resetEntry = @($state.Servers | Where-Object ServerId -eq 'SYN-ESTATE-02')[0]
+                    $resetEntry.Status = 'Resetting'
+                    $state | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $statePath -Encoding utf8
+
+                    $serverPath = Join-Path $estateRoot "runs/$runId/SYN-ESTATE-02"
+                    if ($removeDirectoryBeforeResume) {
+                        Remove-Item -LiteralPath $serverPath -Recurse -Force -ErrorAction Stop
+                    }
+                    $script:EstateDmvFailureServer = $null
+
+                    $resumed = Invoke-SsasHealthEstateBaseline `
+                        -InventoryPath $inventoryPath `
+                        -RunId $runId `
+                        -PackageRoot $estateRoot `
+                        -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                        -Resume `
+                        -Confirm:$false
+
+                    @($resumed.Servers | Where-Object Status -ne 'Succeeded').Count | Should -Be 0
+                    ($resumed.Servers | Where-Object ServerId -eq 'SYN-ESTATE-02').Status | Should -Be 'Succeeded'
+                    Test-Path -LiteralPath $serverPath -PathType Container | Should -BeTrue
+                }
+            }
+
+            It 'does not create package or checkpoint files for WhatIf with optional context' {
+                $inventoryPath = Join-Path $TestDrive 'estate-context-whatif.csv'
+                New-SyntheticEstateInventory -Path $inventoryPath -ServerIds @('SYN-CONTEXT-WHATIF')
+                $rows = @(Import-Csv -LiteralPath $inventoryPath)
+                $rows | Add-Member -NotePropertyName Owner -NotePropertyValue 'SYNTHETIC_OWNER_CANARY'
+                $rows | Export-Csv -LiteralPath $inventoryPath -Encoding utf8
+                $packageRoot = Join-Path $TestDrive 'EstateContextWhatIf'
+
+                $result = Invoke-SsasHealthEstateBaseline `
+                    -InventoryPath $inventoryPath `
+                    -RunId 'estate-context-whatif' `
+                    -PackageRoot $packageRoot `
+                    -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json') `
+                    -WhatIf `
+                    -Confirm:$false
+
+                $result.Status | Should -Be 'NotStarted'
+                Test-Path -LiteralPath $packageRoot | Should -BeFalse
             }
 
             It 'validates a 17-server estate, rejects later-server tampering, and resumes only the failed server' {
@@ -2566,6 +3977,19 @@ Describe 'Read-only SSAS DMV collector' {
                             LastRunDuration = 30; RetriesAttempted = 0; Message = 'SYNTHETIC-EXCLUDED-MESSAGE'
                         }
                     }
+                    if ($Query -match 'FROM msdb\.dbo\.sysjobsteps') {
+                        return [pscustomobject]@{
+                            JobId = '11111111-2222-3333-4444-555555555555'; StepId = 1; Subsystem = 'AnalysisCommand'
+                            StepName = 'SYNTHETIC-EXCLUDED-STEP-NAME'; StepCommand = 'SYNTHETIC-EXCLUDED-COMMAND'
+                        }
+                    }
+                    if ($Query -match 'SELECT TOP \(') {
+                        return [pscustomobject]@{
+                            JobId = '11111111-2222-3333-4444-555555555555'; StepId = 0
+                            RunStatus = 1; RunDate = 20260101; RunTime = 10000; RunDuration = 30
+                            RetriesAttempted = 0; InstanceId = 1; Message = 'SYNTHETIC-EXCLUDED-MESSAGE'
+                        }
+                    }
                     return [pscustomobject]@{
                         JobId = '11111111-2222-3333-4444-555555555555'; JobName = 'Synthetic ETL'
                         Enabled = $true; CategoryName = 'Synthetic'; CreatedAtLocal = '2026-01-01T00:00:00'
@@ -2585,16 +4009,150 @@ Describe 'Read-only SSAS DMV collector' {
                     -RunId 'synthetic-sql-001' `
                     -OutputRoot $outputRoot `
                     -Credential $credential `
+                    -TimeZoneId 'UTC' `
                     -Confirm:$false
 
                 $result.Status | Should -Be 'Succeeded'
-                $result.Queries.Count | Should -Be 3
+                $result.Queries.Count | Should -Be 5
                 $evidencePath = Join-Path $outputRoot 'runs/synthetic-sql-001/SYN-SQL-01/jobs/sql-agent.json'
                 $evidenceText = Get-Content -LiteralPath $evidencePath -Raw
                 $evidenceText | Should -Not -Match 'SYNTHETIC-EXCLUDED|synthetic-secret|synthetic-user'
                 Test-Json -LiteralPath $evidencePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
                     Should -BeTrue
-                Should -Invoke -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck -Times 3
+                InModuleScope SSAS.HealthCheck -Parameters @{ Path = $evidencePath } {
+                    (Assert-SsasHealthPrivacyEvidence -Path $Path `
+                            -RelativePath 'runs/synthetic-sql-001/SYN-SQL-01/jobs/sql-agent.json').ValidationStatus |
+                        Should -Be 'Passed'
+                }
+                $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
+                $evidence.JobSteps[0].StepType | Should -Be 'AnalysisServices'
+                $evidence.JobSteps[0].Subsystem | Should -Be 'AnalysisCommand'
+                $evidence.History[0].RunDateLocal | Should -Be '2026-01-01'
+                $evidence.History[0].RunTimeLocal | Should -Be '01:00:00'
+                $evidence.History[0].DurationSeconds | Should -Be 30
+                $evidence.History[0].Outcome | Should -Be 'Succeeded'
+                $evidence.HistoryWindow.Mode | Should -Be 'Rolling'
+                $evidence.HistoryWindow.RollingDays | Should -Be 30
+                $evidence.HistoryWindow.TimeZoneId | Should -Be 'UTC'
+                $evidence.SchemaVersion | Should -Be '1.3.0'
+                $canonicalRecord = [pscustomobject]@{
+                    RelativePath = 'runs/synthetic-sql-001/SYN-SQL-01/jobs/sql-agent.json'
+                    RunId = 'synthetic-sql-001'
+                    ServerId = 'SYN-SQL-01'
+                    InstanceId = $evidence.InstanceId
+                    EvidenceId = 'ev-abcdef0123456789abcd'
+                    Status = $evidence.Status
+                    Payload = $evidence
+                }
+                $normalizedHistory = InModuleScope SSAS.HealthCheck -Parameters @{
+                    RunId = 'synthetic-sql-001'
+                    Evidence = @($canonicalRecord)
+                } {
+                    ConvertTo-SsasHealthProcessingHistory -RunId $RunId -Evidence $Evidence
+                }
+                $normalizedHistory.ProcessingHistory.Count | Should -Be 1
+                $normalizedHistory.ProcessingHistory[0].StartedAtUtc | Should -Be '2026-01-01T01:00:00.0000000Z'
+                Should -Invoke -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck -Times 5
+            }
+
+            It 'builds a schema-valid processing history with safe timezone conversion and honest unknown timestamps' {
+                $makeEvidence = {
+                    param($ServerId, $EvidenceId, $TimeZoneId, $RunDate, $RunTime, $HistoryRows)
+                    [pscustomobject][ordered]@{
+                        RelativePath = "runs/processing-run-001/$ServerId/jobs/sql-agent.json"
+                        RunId = 'processing-run-001'
+                        ServerId = $ServerId
+                        InstanceId = 'instance-0001'
+                        EvidenceId = $EvidenceId
+                        Status = 'Succeeded'
+                        Payload = [ordered]@{
+                            SchemaVersion = '1.3.0'
+                            Queries = @(
+                                [pscustomobject]@{ QueryId = 'steps'; Status = 'Succeeded' }
+                                [pscustomobject]@{ QueryId = 'history'; Status = 'Succeeded' }
+                            )
+                            JobSteps = @(
+                                [pscustomobject]@{
+                                    JobAlias = 'job-0001'; StepId = 1
+                                    StepType = 'AnalysisServices'; Subsystem = 'AnalysisCommand'
+                                }
+                                [pscustomobject]@{
+                                    JobAlias = 'job-0002'; StepId = 1
+                                    StepType = 'Database'; Subsystem = 'TSQL'
+                                }
+                            )
+                            HistoryWindow = [ordered]@{ TimeZoneId = $TimeZoneId; Truncated = $false }
+                            History = @($HistoryRows)
+                        }
+                    }
+                }
+                $makeHistory = {
+                    param($JobAlias, $StepId, $RunDateLocal, $RunTimeLocal, $Outcome)
+                    [pscustomobject][ordered]@{
+                        JobAlias = $JobAlias
+                        StepId = $StepId
+                        RunDateLocal = $RunDateLocal
+                        RunTimeLocal = $RunTimeLocal
+                        Outcome = $Outcome
+                        DurationSeconds = 30
+                        RetriesAttempted = 0
+                    }
+                }
+                $records = @(
+                    & $makeEvidence 'SYN-PROC-01' 'ev-11111111111111111111' 'UTC' '2026-01-01' '12:00:00' @(
+                        (& $makeHistory 'job-0001' 0 '2026-01-01' '12:00:00' 'Succeeded')
+                        (& $makeHistory 'job-0001' 1 '2026-01-01' '12:00:00' 'Succeeded')
+                        (& $makeHistory 'job-0002' 0 '2026-01-01' '12:00:00' 'Succeeded')
+                    )
+                    & $makeEvidence 'SYN-PROC-02' 'ev-22222222222222222222' $null '2026-01-02' '12:00:00' @(
+                        (& $makeHistory 'job-0001' 0 '2026-01-02' '12:00:00' 'Failed')
+                    )
+                    & $makeEvidence 'SYN-PROC-03' 'ev-33333333333333333333' 'Pacific Standard Time' '2026-11-01' '01:30:00' @(
+                        (& $makeHistory 'job-0001' 0 '2026-11-01' '01:30:00' 'InProgress')
+                    )
+                    & $makeEvidence 'SYN-PROC-04' 'ev-44444444444444444444' 'UTC' '2026-01-03' '10:00:00' @(
+                        (& $makeHistory 'job-0001' 0 '2026-01-03' '10:00:00' 'InProgress')
+                    )
+                    & $makeEvidence 'SYN-PROC-05' 'ev-55555555555555555555' 'Pacific Standard Time' '2026-03-08' '02:30:00' @(
+                        (& $makeHistory 'job-0001' 0 '2026-03-08' '02:30:00' 'Failed')
+                    )
+                )
+
+                $normalized = InModuleScope SSAS.HealthCheck -Parameters @{
+                    RunId = 'processing-run-001'
+                    Evidence = $records
+                } {
+                    ConvertTo-SsasHealthProcessingHistory -RunId $RunId -Evidence $Evidence
+                }
+
+                $normalized.ProcessingHistory.Count | Should -Be 5
+                $utcRecord = $normalized.ProcessingHistory | Where-Object ServerId -eq 'SYN-PROC-01'
+                $utcRecord.StartedAtUtc | Should -Be '2026-01-01T12:00:00.0000000Z'
+                $utcRecord.EndedAtUtc | Should -Be '2026-01-01T12:00:30.0000000Z'
+                $utcRecord.ModelAlias | Should -BeNullOrEmpty
+                $utcRecord.EvidenceIds | Should -Be @('ev-11111111111111111111')
+
+                $unknownTimeZoneRecord = $normalized.ProcessingHistory | Where-Object ServerId -eq 'SYN-PROC-02'
+                $unknownTimeZoneRecord.StartedAtUtc | Should -BeNullOrEmpty
+                $unknownTimeZoneRecord.EndedAtUtc | Should -BeNullOrEmpty
+                $unknownTimeZoneRecord.TimestampStatus | Should -Be 'UnknownTimeZone'
+
+                $ambiguousTimeRecord = $normalized.ProcessingHistory | Where-Object ServerId -eq 'SYN-PROC-03'
+                $ambiguousTimeRecord.StartedAtUtc | Should -BeNullOrEmpty
+                $ambiguousTimeRecord.TimestampStatus | Should -Be 'AmbiguousLocalTime'
+
+                $inProgressRecord = $normalized.ProcessingHistory | Where-Object ServerId -eq 'SYN-PROC-04'
+                $inProgressRecord.StartedAtUtc | Should -Be '2026-01-03T10:00:00.0000000Z'
+                $inProgressRecord.EndedAtUtc | Should -BeNullOrEmpty
+                $inProgressRecord.Outcome | Should -Be 'InProgress'
+
+                $invalidLocalTimeRecord = $normalized.ProcessingHistory | Where-Object ServerId -eq 'SYN-PROC-05'
+                $invalidLocalTimeRecord.StartedAtUtc | Should -BeNullOrEmpty
+                $invalidLocalTimeRecord.TimestampStatus | Should -Be 'InvalidLocalTime'
+
+                Test-Json -Json ($normalized | ConvertTo-Json -Depth 20 -Compress) `
+                    -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/processing-history.schema.json') |
+                    Should -BeTrue
             }
 
             It 'isolates a query failure and marks the collector Partial' {
@@ -2609,6 +4167,9 @@ Describe 'Read-only SSAS DMV collector' {
                             LastRunStatus = $null; LastRunDate = $null; LastRunTime = $null
                             LastRunDuration = $null; RetriesAttempted = $null
                         }
+                    }
+                    if ($Query -match 'FROM msdb\.dbo\.sysjobsteps' -or $Query -match 'SELECT TOP \(') {
+                        return @()
                     }
                     return [pscustomobject]@{
                         JobId = '11111111-2222-3333-4444-555555555555'; JobName = 'Synthetic ETL'
@@ -2637,6 +4198,110 @@ Describe 'Read-only SSAS DMV collector' {
                     Should -BeTrue
             }
 
+            It 'bounds explicit local-date history, detects truncation, and maps invalid subsystems safely' {
+                $script:historyQuery = $null
+                Mock -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck {
+                    param($Query)
+                    if ($Query -match 'FROM msdb\.dbo\.sysjobschedules') { return @() }
+                    if ($Query -match 'FROM msdb\.dbo\.sysjobsteps') {
+                        return [pscustomobject]@{
+                            JobId = '11111111-2222-3333-4444-555555555555'; StepId = 1; Subsystem = 'unrecognized'
+                        }
+                    }
+                    if ($Query -match 'OUTER APPLY') { return @() }
+                    if ($Query -match 'SELECT TOP \(') {
+                        $script:historyQuery = $Query
+                        return @(
+                            [pscustomobject]@{
+                                JobId = '11111111-2222-3333-4444-555555555555'; StepId = 0
+                                RunStatus = 2; RunDate = 20260103; RunTime = 100000; RunDuration = 10001
+                                RetriesAttempted = 1; InstanceId = 3; Message = 'SYNTHETIC-EXCLUDED-MESSAGE'
+                            }
+                            [pscustomobject]@{
+                                JobId = '11111111-2222-3333-4444-555555555555'; StepId = 1
+                                RunStatus = 1; RunDate = 20260102; RunTime = 90000; RunDuration = 59
+                                RetriesAttempted = 0; InstanceId = 2; StepCommand = 'SYNTHETIC-EXCLUDED-COMMAND'
+                            }
+                            [pscustomobject]@{
+                                JobId = '11111111-2222-3333-4444-555555555555'; StepId = 0
+                                RunStatus = 0; RunDate = 20260101; RunTime = 80000; RunDuration = 100
+                                RetriesAttempted = 0; InstanceId = 1
+                            }
+                        )
+                    }
+                    [pscustomobject]@{
+                        JobId = '11111111-2222-3333-4444-555555555555'; Enabled = $true
+                        CreatedAtLocal = '2026-01-01T00:00:00'; ModifiedAtLocal = '2026-01-01T00:00:00'
+                    }
+                }
+
+                $outputRoot = Join-Path $TestDrive 'BoundedSqlAgentHistory'
+                $result = Get-SsasHealthSqlAgentEvidence `
+                    -SqlServerInstance 'synthetic-engine' `
+                    -ServerId 'SYN-SQL-04' `
+                    -InstanceId 'SYN-SQL-04\TABULAR' `
+                    -RunId 'synthetic-sql-004' `
+                    -OutputRoot $outputRoot `
+                    -HistoryStartDate '2026-01-01' `
+                    -HistoryEndDate '2026-01-03' `
+                    -MaximumHistoryRows 2 `
+                    -Confirm:$false
+
+                $result.Status | Should -Be 'Partial'
+                $evidencePath = Join-Path $outputRoot 'runs/synthetic-sql-004/SYN-SQL-04/jobs/sql-agent.json'
+                $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
+                Test-Json -LiteralPath $evidencePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-evidence.schema.json') |
+                    Should -BeTrue
+                $evidence.History.Count | Should -Be 2
+                $evidence.History[0].RunDateLocal | Should -Be '2026-01-02'
+                $evidence.History[1].RunDateLocal | Should -Be '2026-01-03'
+                $evidence.History[1].Outcome | Should -Be 'Retry'
+                $evidence.History[1].DurationSeconds | Should -Be 3601
+                $evidence.HistoryWindow.Mode | Should -Be 'Explicit'
+                $evidence.HistoryWindow.StartDate | Should -Be '2026-01-01'
+                $evidence.HistoryWindow.EndDate | Should -Be '2026-01-03'
+                $evidence.HistoryWindow.MaximumRows | Should -Be 2
+                $evidence.HistoryWindow.Truncated | Should -BeTrue
+                $evidence.JobSteps[0].StepType | Should -Be 'Other'
+                $evidence.JobSteps[0].Subsystem | Should -Be 'Other'
+                $script:historyQuery | Should -Match 'TOP \(3\)'
+                $script:historyQuery | Should -Match 'h\.run_date BETWEEN 20260101 AND 20260103'
+            }
+
+            It 'rejects malformed or incomplete history windows before SQL or file writes' {
+                Mock -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck
+                $outputRoot = Join-Path $TestDrive 'InvalidSqlAgentHistory'
+                {
+                    Get-SsasHealthSqlAgentEvidence -SqlServerInstance 'synthetic-engine' -ServerId 'SYN-SQL-05' `
+                        -InstanceId 'SYN-SQL-05\TABULAR' -RunId 'synthetic-sql-005' -OutputRoot $outputRoot `
+                        -HistoryStartDate '2026-01-01' -Confirm:$false
+                } | Should -Throw '*must be supplied together*'
+                {
+                    Get-SsasHealthSqlAgentEvidence -SqlServerInstance 'synthetic-engine' -ServerId 'SYN-SQL-05' `
+                        -InstanceId 'SYN-SQL-05\TABULAR' -RunId 'synthetic-sql-005' -OutputRoot $outputRoot `
+                        -HistoryStartDate '2026-02-01' -HistoryEndDate '2026-01-01' -Confirm:$false
+                } | Should -Throw '*must not be later*'
+                {
+                    Get-SsasHealthSqlAgentEvidence -SqlServerInstance 'synthetic-engine' -ServerId 'SYN-SQL-05' `
+                        -InstanceId 'SYN-SQL-05\TABULAR' -RunId 'synthetic-sql-005' -OutputRoot $outputRoot `
+                        -HistoryStartDate '2026-01-01;SELECT' -HistoryEndDate '2026-01-31' -Confirm:$false
+                } | Should -Throw
+                Should -Invoke -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck -Times 0
+                Test-Path -LiteralPath $outputRoot | Should -BeFalse
+            }
+
+            It 'rejects an unknown SQL Agent time zone before SQL or file writes' {
+                Mock -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck
+                $outputRoot = Join-Path $TestDrive 'InvalidSqlAgentTimeZone'
+                {
+                    Get-SsasHealthSqlAgentEvidence -SqlServerInstance 'synthetic-engine' -ServerId 'SYN-SQL-06' `
+                        -InstanceId 'SYN-SQL-06\TABULAR' -RunId 'synthetic-sql-006' -OutputRoot $outputRoot `
+                        -TimeZoneId 'Synthetic/Not-A-TimeZone' -Confirm:$false
+                } | Should -Throw '*not recognized*'
+                Should -Invoke -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck -Times 0
+                Test-Path -LiteralPath $outputRoot | Should -BeFalse
+            }
+
             It 'does not query or create files under WhatIf' {
                 Mock -CommandName Invoke-Sqlcmd -ModuleName SSAS.HealthCheck
                 $outputRoot = Join-Path $TestDrive 'WhatIfSqlAgentEvidence'
@@ -2647,6 +4312,9 @@ Describe 'Read-only SSAS DMV collector' {
                     -InstanceId 'SYN-SQL-03\TABULAR' `
                     -RunId 'synthetic-sql-003' `
                     -OutputRoot $outputRoot `
+                    -HistoryStartDate '2026-01-01' `
+                    -HistoryEndDate '2026-01-31' `
+                    -MaximumHistoryRows 100 `
                     -WhatIf
 
                 $result.Status | Should -Be 'NotCollected'
@@ -2657,16 +4325,29 @@ Describe 'Read-only SSAS DMV collector' {
             It 'rejects a modified query catalog before invoking SQL' {
                 InModuleScope SSAS.HealthCheck {
                     $invalidCatalog = @{
-                        QueryLibraryVersion = '1.0.0'
+                        QueryLibraryVersion = '1.1.0'
                         Queries = @(
                             @{ QueryId = 'jobs'; Required = $true }
                             @{ QueryId = 'jobs'; Required = $true }
+                            @{ QueryId = 'steps'; Required = $false }
+                            @{ QueryId = 'schedules'; Required = $false }
                             @{ QueryId = 'latest-history'; Required = $false }
+                            @{ QueryId = 'history'; Required = $false }
                         )
                     }
                     {
                         Assert-SsasHealthSqlAgentQueryCatalog -Catalog $invalidCatalog
                     } | Should -Throw '*unsupported, duplicate, or incorrectly configured*'
+                    $invalidCatalog.Queries = @(
+                        @{ QueryId = 'jobs'; Required = $true }
+                        @{ QueryId = 'schedules'; Required = $false }
+                        @{ QueryId = 'steps'; Required = $false }
+                        @{ QueryId = 'latest-history'; Required = $false }
+                        @{ QueryId = 'history'; Required = $false }
+                    )
+                    {
+                        Assert-SsasHealthSqlAgentQueryCatalog -Catalog $invalidCatalog
+                    } | Should -Throw '*dependency order*'
                 }
             }
 
@@ -2677,7 +4358,7 @@ Describe 'Read-only SSAS DMV collector' {
     }
 
     Context 'Windows performance counter collector' {
-        It 'records a fixed one-second delta and isolates unavailable counters' {
+        It 'records a configured baseline series and isolates unavailable counters' {
             Mock -CommandName Get-Counter -ModuleName SSAS.HealthCheck {
                 param($Counter, $ComputerName, $SampleInterval, $MaxSamples, $ErrorAction)
                 if ($Counter -eq '\Memory\Pages/sec') {
@@ -2703,12 +4384,15 @@ Describe 'Read-only SSAS DMV collector' {
 
             $result.Status | Should -Be 'Partial'
             $result.CounterCount | Should -Be 7
-            $result.SampleCount | Should -Be 6
+            $result.SampleCount | Should -Be 12
             $evidencePath = Join-Path $outputRoot 'runs/perf-001/SYN-PERF-01/perf/performance-counters.json'
             $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
             $evidence.Status | Should -Be 'Partial'
+            $evidence.Profile | Should -BeExactly 'Baseline'
+            $evidence.RequestedDurationSeconds | Should -Be 600
+            $evidence.SampleIntervalSeconds | Should -Be 15
             ($evidence.Counters | Where-Object CounterId -eq 'memory-pages-per-second').Status | Should -Be 'Failed'
-            ($evidence.Samples | Where-Object CounterId -eq 'processor-total').SampleWindowSeconds |
+            ($evidence.Samples | Where-Object { $_.CounterId -eq 'processor-total' -and $null -ne $_.SampleWindowSeconds }).SampleWindowSeconds |
                 Should -BeGreaterThan 0
             Test-Json -LiteralPath $evidencePath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-perf-evidence.schema.json') |
                 Should -BeTrue
@@ -2751,6 +4435,40 @@ Describe 'Read-only SSAS DMV collector' {
             } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $deepDiveRoot 'package.json') -Encoding utf8
         }
 
+        It 'waits for real intervals and observes cancellation without mocking' {
+            $module = Get-Module SSAS.HealthCheck
+            $sleepElapsed = & $module {
+                $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                Wait-SsasHealthDeepDiveInterval -Milliseconds 40
+                $timer.Stop()
+                $timer.ElapsedMilliseconds
+            }
+            ($sleepElapsed -ge 20) | Should -BeTrue
+
+            $cancellationSource = [System.Threading.CancellationTokenSource]::new()
+            try {
+                $tokenElapsed = & $module {
+                    param($Token)
+                    $timer = [System.Diagnostics.Stopwatch]::StartNew()
+                    Wait-SsasHealthDeepDiveInterval -Milliseconds 30 -CancellationToken $Token
+                    $timer.Stop()
+                    $timer.ElapsedMilliseconds
+                } $cancellationSource.Token
+                ($tokenElapsed -ge 15) | Should -BeTrue
+
+                $cancellationSource.CancelAfter(20)
+                {
+                    & $module {
+                        param($Token)
+                        Wait-SsasHealthDeepDiveInterval -Milliseconds 1000 -CancellationToken $Token
+                    } $cancellationSource.Token
+                } | Should -Throw
+            }
+            finally {
+                $cancellationSource.Dispose()
+            }
+        }
+
         It 'captures schema-valid samples and verifies the sealed artifact' {
             Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {}
             Mock -CommandName Get-Counter -ModuleName SSAS.HealthCheck {
@@ -2788,6 +4506,389 @@ Describe 'Read-only SSAS DMV collector' {
             New-SsasHealthEvidenceManifest -PackageRoot $deepDiveRoot -RunId deep-run-001 -CollectionMode Direct -Confirm:$false |
                 Out-Null
             (Import-SsasHealthOfflineEvidence -PackageRoot $deepDiveRoot).ArtifactCount | Should -Be 2
+        }
+
+        It 'collects allowlisted SSAS groups only when explicitly selected and does not persist the instance name' {
+            $script:DeepDiveLastCounterPath = $null
+            Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {}
+            Mock -CommandName Get-Counter -ModuleName SSAS.HealthCheck {
+                param($Counter, $ComputerName, $ErrorAction)
+                $script:DeepDiveLastCounterPath = $Counter
+                [pscustomobject]@{
+                    CounterSamples = @(
+                        [pscustomobject]@{
+                            CookedValue = 2.5
+                            Timestamp = [DateTime]::UtcNow
+                            InstanceName = $null
+                        }
+                    )
+                }
+            }
+
+            $result = Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                -ComputerName . `
+                -ServerId SYN-DD-01 `
+                -InstanceId 'SYN-DD-01\TABULAR' `
+                -RunId deep-run-001 `
+                -OutputRoot $deepDiveRoot `
+                -ApproveDeepDive `
+                -IncludeSSASCounters `
+                -PerfMonInstanceName TABULAR `
+                -DurationSeconds 2 `
+                -SampleIntervalSeconds 1 `
+                -Confirm:$false
+
+            $result.Status | Should -Be 'Succeeded'
+            $result.SampleCount | Should -Be 57
+            $script:DeepDiveLastCounterPath | Should -Be '\MSOLAP$TABULAR:Reliability\Current panic mode'
+            $evidence = Get-Content -LiteralPath $result.EvidencePath -Raw
+            $evidence | Should -Match '"CounterProfile": "WindowsAndSSAS"'
+            $evidence | Should -Not -Match 'TABULAR'
+            Should -Invoke -CommandName Get-Counter -ModuleName SSAS.HealthCheck -Times 57
+            Remove-Variable -Name DeepDiveLastCounterPath -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        It 'captures a bounded logman set, converts the BLG to CSV and publishes only sanitized evidence' {
+            $script:PerfMonLogmanCreateArguments = @()
+            $script:PerfMonLogmanBlgPath = $null
+            $script:PerfMonLogmanTimes = @()
+            Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {
+                $start = [DateTime]::UtcNow
+                $script:PerfMonLogmanTimes = @($start.AddMilliseconds(10), $start.AddMilliseconds(30))
+                Start-Sleep -Milliseconds 50
+            }
+            Mock -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck {
+                param($ToolName, $Arguments)
+                if ($ToolName -eq 'logman.exe' -and $Arguments[0] -eq 'create') {
+                    $script:PerfMonLogmanCreateArguments = @($Arguments)
+                    $outputIndex = [Array]::IndexOf($Arguments, '-o') + 1
+                    $script:PerfMonLogmanBlgPath = [string]$Arguments[$outputIndex]
+                }
+                elseif ($ToolName -eq 'logman.exe' -and $Arguments[0] -eq 'stop') {
+                    [System.IO.File]::WriteAllBytes($script:PerfMonLogmanBlgPath, [byte[]]@(1, 2, 3))
+                }
+                elseif ($ToolName -eq 'relog.exe') {
+                    $counterStart = [Array]::IndexOf($script:PerfMonLogmanCreateArguments, '-c') + 1
+                    $counterPaths = @($script:PerfMonLogmanCreateArguments[$counterStart..($script:PerfMonLogmanCreateArguments.Count - 1)])
+                    $outputIndex = [Array]::IndexOf($Arguments, '-o') + 1
+                    $csvPath = [string]$Arguments[$outputIndex]
+                    $headers = @('(PDH-CSV 4.0) (UTC)(0)') + @($counterPaths | ForEach-Object { "\\$env:COMPUTERNAME$_" })
+                    $lines = [System.Collections.Generic.List[string]]::new()
+                    $lines.Add((@($headers | ForEach-Object { '"' + $_.Replace('"', '""') + '"' }) -join ','))
+                    foreach ($timestamp in $script:PerfMonLogmanTimes) {
+                        $values = @($timestamp.ToString('yyyy-MM-dd HH:mm:ss.fff', [System.Globalization.CultureInfo]::InvariantCulture))
+                        for ($counterIndex = 0; $counterIndex -lt $counterPaths.Count; $counterIndex++) {
+                            $values += '1.0'
+                        }
+                        $lines.Add((@($values | ForEach-Object { '"' + $_ + '"' }) -join ','))
+                    }
+                    [System.IO.File]::WriteAllLines($csvPath, $lines, [System.Text.UTF8Encoding]::new($false))
+                }
+            }
+
+            $result = Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                -ComputerName . `
+                -ServerId SYN-DD-01 `
+                -InstanceId 'SYN-DD-01\TABULAR' `
+                -RunId deep-run-001 `
+                -OutputRoot $deepDiveRoot `
+                -ApproveDeepDive `
+                -CaptureMethod Logman `
+                -PerfMonInstanceName TABULAR `
+                -DurationSeconds 2 `
+                -SampleIntervalSeconds 1 `
+                -Confirm:$false
+
+            $result.Status | Should -Be 'Succeeded'
+            $result.SampleCount | Should -Be 38
+            $evidence = Get-Content -LiteralPath $result.EvidencePath -Raw
+            $evidence | Should -Match '"CollectionMethod": "Logman"'
+            $evidence | Should -Match '"CounterProfile": "WindowsAndSSAS"'
+            $evidence | Should -Not -Match 'TABULAR'
+            Test-Path -LiteralPath (Split-Path -Parent $script:PerfMonLogmanBlgPath) | Should -BeFalse
+            Should -Invoke -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck -Times 5
+            Remove-Variable -Name PerfMonLogmanCreateArguments, PerfMonLogmanBlgPath, PerfMonLogmanTimes -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        It 'surfaces an owned logman collector cleanup failure and does not publish evidence' {
+            Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {}
+            Mock -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck {
+                param($ToolName, $Arguments)
+                if ($ToolName -eq 'logman.exe' -and $Arguments[0] -eq 'stop') {
+                    throw [System.InvalidOperationException]::new('Synthetic cleanup detail.')
+                }
+            }
+
+            {
+                Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                    -ComputerName . `
+                    -ServerId SYN-DD-01 `
+                    -InstanceId 'SYN-DD-01\TABULAR' `
+                    -RunId deep-run-001 `
+                    -OutputRoot $deepDiveRoot `
+                    -ApproveDeepDive `
+                    -CaptureMethod Logman `
+                    -PerfMonInstanceName TABULAR `
+                    -DurationSeconds 2 `
+                    -SampleIntervalSeconds 1 `
+                    -Confirm:$false
+            } | Should -Throw '*cleanup failed*'
+
+            Should -Invoke -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck -Times 4
+            Test-Path -LiteralPath (Join-Path $deepDiveRoot 'runs') | Should -BeFalse
+        }
+
+        It 'does not invoke logman or write files under WhatIf' {
+            Mock -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck
+
+            $result = Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                -ComputerName . `
+                -ServerId SYN-DD-01 `
+                -InstanceId 'SYN-DD-01\TABULAR' `
+                -RunId deep-run-001 `
+                -OutputRoot $deepDiveRoot `
+                -CaptureMethod Logman `
+                -PerfMonInstanceName TABULAR `
+                -WhatIf
+
+            $result.Status | Should -Be 'NotCollected'
+            Should -Invoke -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck -Times 0
+            Test-Path -LiteralPath (Join-Path $deepDiveRoot 'runs') | Should -BeFalse
+        }
+
+        It 'requires a safe explicit instance name and rejects remote logman targets before invoking tools' {
+            Mock -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck
+            $syntheticRemoteComputer = 'synthetic-remote.example.invalid'
+
+            {
+                Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                    -ComputerName . `
+                    -ServerId SYN-DD-01 `
+                    -InstanceId 'SYN-DD-01\TABULAR' `
+                    -RunId deep-run-001 `
+                    -OutputRoot $deepDiveRoot `
+                    -ApproveDeepDive `
+                    -IncludeSSASCounters `
+                    -Confirm:$false
+            } | Should -Throw '*PerfMonInstanceName is required*'
+
+            {
+                Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                    -ComputerName $syntheticRemoteComputer `
+                    -ServerId SYN-DD-01 `
+                    -InstanceId 'SYN-DD-01\TABULAR' `
+                    -RunId deep-run-001 `
+                    -OutputRoot $deepDiveRoot `
+                    -ApproveDeepDive `
+                    -CaptureMethod Logman `
+                    -PerfMonInstanceName TABULAR `
+                    -Confirm:$false
+            } | Should -Throw '*collector host*'
+
+            Should -Invoke -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck -Times 0
+            Test-Path -LiteralPath (Join-Path $deepDiveRoot 'runs') | Should -BeFalse
+        }
+
+        It 'stops and deletes the owned logman set when capture is cancelled' {
+            $script:PerfMonCancellationSource = [System.Threading.CancellationTokenSource]::new()
+            Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {
+                $script:PerfMonCancellationSource.Cancel()
+                throw [System.OperationCanceledException]::new('Synthetic cancellation.')
+            }
+            Mock -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck {}
+            try {
+                {
+                    Get-SsasHealthWindowsDeepDivePerfMonEvidence `
+                        -ComputerName . `
+                        -ServerId SYN-DD-01 `
+                        -InstanceId 'SYN-DD-01\TABULAR' `
+                        -RunId deep-run-001 `
+                        -OutputRoot $deepDiveRoot `
+                        -ApproveDeepDive `
+                        -CaptureMethod Logman `
+                        -PerfMonInstanceName TABULAR `
+                        -DurationSeconds 2 `
+                        -SampleIntervalSeconds 1 `
+                        -CancellationToken $script:PerfMonCancellationSource.Token `
+                        -Confirm:$false
+                } | Should -Throw '*cancelled*'
+            }
+            finally {
+                $script:PerfMonCancellationSource.Dispose()
+                Remove-Variable -Name PerfMonCancellationSource -Scope Script -ErrorAction SilentlyContinue
+            }
+
+            Should -Invoke -CommandName Invoke-SsasHealthPerfMonTool -ModuleName SSAS.HealthCheck -Times 4
+            Test-Path -LiteralPath (Join-Path $deepDiveRoot 'runs') | Should -BeFalse
+        }
+
+        It 'rejects unapproved counter paths in relog CSV instead of persisting arbitrary columns' {
+            $csvPath = Join-Path $TestDrive 'unapproved-perfmon.csv'
+            $timestamp = [DateTime]::UtcNow
+            $unapprovedCounterPath = '\\' + $env:COMPUTERNAME + '\MSOLAP$OTHER:Locks\Current lock waits'
+            @(
+                '"(PDH-CSV 4.0) (UTC)(0)","' + $unapprovedCounterPath + '"'
+                '"' + $timestamp.ToString('yyyy-MM-dd HH:mm:ss.fff', [System.Globalization.CultureInfo]::InvariantCulture) + '","1.0"'
+            ) | Set-Content -LiteralPath $csvPath -Encoding utf8
+            $counterDefinition = @{
+                CounterId = 'ssas-current-lock-waits'
+                CounterPath = '\MSOLAP$*:Locks\Current lock waits'
+                Unit = 'Count'
+                CounterGroup = 'Locks'
+            }
+
+            InModuleScope SSAS.HealthCheck -Parameters @{
+                CsvPath = $csvPath
+                CounterDefinitions = @($counterDefinition)
+                Timestamp = $timestamp
+                CollectorHostName = $env:COMPUTERNAME
+            } {
+                param($CsvPath, $CounterDefinitions, $Timestamp, $CollectorHostName)
+                {
+                    ConvertFrom-SsasHealthPerfMonCsv `
+                        -Path $CsvPath `
+                        -CounterDefinitions $CounterDefinitions `
+                        -InstanceName TABULAR `
+                        -CollectorHostName $CollectorHostName `
+                        -MaximumSampleRounds 2 `
+                        -CaptureStartedAtUtc $Timestamp.AddSeconds(-1) `
+                        -CaptureEndedAtUtc $Timestamp.AddSeconds(1)
+                } | Should -Throw '*unsupported or duplicate counter path*'
+            }
+        }
+
+        It 'accounts for invalid samples and missing counters without inventing sample values' {
+            $csvPath = Join-Path $TestDrive 'partial-perfmon.csv'
+            @(
+                '"(PDH-CSV 4.0) (UTC)(0)","\\SYNTHETIC-HOST\Processor(_Total)\% Processor Time"'
+                '"2026-01-15 12:00:00","1.5"'
+                '"2026-01-15 12:00:01","NaN"'
+                '"2026-01-15 12:00:02","2.5"'
+            ) | Set-Content -LiteralPath $csvPath -Encoding utf8
+            $counterDefinitions = @(
+                @{
+                    CounterId = 'processor-total'
+                    CounterPath = '\Processor(_Total)\% Processor Time'
+                    CounterGroup = 'Windows'
+                    Unit = 'Percent'
+                }
+                @{
+                    CounterId = 'memory-available'
+                    CounterPath = '\Memory\Available MBytes'
+                    CounterGroup = 'Windows'
+                    Unit = 'Megabytes'
+                }
+            )
+            $start = [DateTime]::SpecifyKind([DateTime]'2026-01-15T11:59:59', [DateTimeKind]::Utc)
+            $end = [DateTime]::SpecifyKind([DateTime]'2026-01-15T12:00:03', [DateTimeKind]::Utc)
+
+            InModuleScope SSAS.HealthCheck -Parameters @{
+                CsvPath = $csvPath
+                CounterDefinitions = $counterDefinitions
+                StartTime = $start
+                EndTime = $end
+            } {
+                param($CsvPath, $CounterDefinitions, $StartTime, $EndTime)
+                $result = ConvertFrom-SsasHealthPerfMonCsv -Path $CsvPath `
+                    -CounterDefinitions $CounterDefinitions -InstanceName TABULAR `
+                    -CollectorHostName SYNTHETIC-HOST -MaximumSampleRounds 3 `
+                    -CaptureStartedAtUtc $StartTime -CaptureEndedAtUtc $EndTime
+
+                $result.SampleRoundCount | Should -Be 3
+                @($result.Samples).Count | Should -Be 2
+                @($result.Samples | ForEach-Object SampleWindowSeconds) | Should -Be @($null, 2)
+                @($result.Failures | ForEach-Object ErrorCode) |
+                    Should -Be @('CounterPathMissing', 'InvalidCounterValue')
+                $result.Failures[1].SampleIndex | Should -Be 1
+            }
+        }
+
+        It 'rejects unsafe PerfMon instance names, collector hosts, timestamps and CSV time zones' {
+            InModuleScope SSAS.HealthCheck {
+                $windowsCounter = @{
+                    CounterPath = '\Processor(_Total)\% Processor Time'
+                    CounterGroup = 'Windows'
+                }
+                Get-SsasHealthPerfMonCounterPath -Counter $windowsCounter -InstanceName '' |
+                    Should -Be '\Processor(_Total)\% Processor Time'
+                $ssasCounter = @{
+                    CounterPath = '\MSOLAP$*:Locks\Current lock waits'
+                    CounterGroup = 'Locks'
+                }
+                Get-SsasHealthPerfMonCounterPath -Counter $ssasCounter -InstanceName TABULAR |
+                    Should -Be '\MSOLAP$TABULAR:Locks\Current lock waits'
+                { Get-SsasHealthPerfMonCounterPath -Counter $ssasCounter -InstanceName 'TABULAR;unsafe' } |
+                    Should -Throw '*safe PerfMon instance name*'
+            }
+
+            $counterDefinition = @{
+                CounterId = 'processor-total'
+                CounterPath = '\Processor(_Total)\% Processor Time'
+                CounterGroup = 'Windows'
+                Unit = 'Percent'
+            }
+            $start = [DateTime]::SpecifyKind([DateTime]'2026-01-15T12:00:00', [DateTimeKind]::Utc)
+            $end = $start.AddSeconds(2)
+            $cases = @(
+                @{
+                    Name = 'unexpected time zone'
+                    Header = '"(PDH-CSV 4.0) (SyntheticZone)(0)","\\SYNTHETIC-HOST\Processor(_Total)\% Processor Time"'
+                    Timestamp = '2026-01-15 12:00:01'
+                    Expected = 'unexpected time zone'
+                }
+                @{
+                    Name = 'wrong collector host'
+                    Header = '"(PDH-CSV 4.0) (UTC)(0)","\\OTHER-HOST\Processor(_Total)\% Processor Time"'
+                    Timestamp = '2026-01-15 12:00:01'
+                    Expected = 'invalid counter path'
+                }
+                @{
+                    Name = 'invalid timestamp'
+                    Header = '"(PDH-CSV 4.0) (UTC)(0)","\\SYNTHETIC-HOST\Processor(_Total)\% Processor Time"'
+                    Timestamp = 'not-a-timestamp'
+                    Expected = 'invalid timestamp'
+                }
+                @{
+                    Name = 'sample outside capture window'
+                    Header = '"(PDH-CSV 4.0) (UTC)(0)","\\SYNTHETIC-HOST\Processor(_Total)\% Processor Time"'
+                    Timestamp = '2026-01-15 12:00:03'
+                    Expected = 'outside the capture window'
+                }
+            )
+            foreach ($case in $cases) {
+                $csvPath = Join-Path $TestDrive "$($case.Name -replace ' ', '-').csv"
+                @($case.Header, '"' + $case.Timestamp + '","1.0"') |
+                    Set-Content -LiteralPath $csvPath -Encoding utf8
+                InModuleScope SSAS.HealthCheck -Parameters @{
+                    CsvPath = $csvPath
+                    CounterDefinition = $counterDefinition
+                    StartTime = $start
+                    EndTime = $end
+                    Expected = $case.Expected
+                } {
+                    param($CsvPath, $CounterDefinition, $StartTime, $EndTime, $Expected)
+                    {
+                        ConvertFrom-SsasHealthPerfMonCsv -Path $CsvPath `
+                            -CounterDefinitions @($CounterDefinition) -InstanceName TABULAR `
+                            -CollectorHostName SYNTHETIC-HOST -MaximumSampleRounds 2 `
+                            -CaptureStartedAtUtc $StartTime -CaptureEndedAtUtc $EndTime
+                    } | Should -Throw "*$Expected*"
+                }
+            }
+        }
+
+        It 'rejects a tampered SSAS counter path in the reviewed catalog' {
+            $catalogPath = Join-Path $PSScriptRoot '../queries/perf/windows-counters.json'
+            $catalog = Get-Content -LiteralPath $catalogPath -Raw | ConvertFrom-Json -AsHashtable
+
+            InModuleScope SSAS.HealthCheck -Parameters @{ Catalog = $catalog } {
+                param($Catalog)
+                $Catalog.Counters[7].CounterPath = '\MSOLAP$OTHER:Locks\Current lock waits'
+
+                {
+                    Assert-SsasHealthPerfCounterCatalog -Catalog $Catalog
+                } | Should -Throw '*unsupported or duplicate*'
+            }
         }
 
         It 'requires explicit approval and performs no sampling without it' {
@@ -2838,7 +4939,7 @@ Describe 'Read-only SSAS DMV collector' {
             } | Should -Throw '*evenly divisible*'
 
             $cancellationSource = [System.Threading.CancellationTokenSource]::new()
-            $global:DeepDiveCancellationSource = $cancellationSource
+            $script:DeepDiveCancellationSource = $cancellationSource
             Mock -CommandName Wait-SsasHealthDeepDiveInterval -ModuleName SSAS.HealthCheck {}
             Mock -CommandName Get-Counter -ModuleName SSAS.HealthCheck {
                 param($Counter, $ComputerName, $ErrorAction)
@@ -2855,7 +4956,7 @@ Describe 'Read-only SSAS DMV collector' {
             Mock -CommandName Test-Json -ModuleName SSAS.HealthCheck {
                 param($LiteralPath, $SchemaFile, $ErrorAction)
                 if ($LiteralPath -like '*.tmp') {
-                    $global:DeepDiveCancellationSource.Cancel()
+                    $script:DeepDiveCancellationSource.Cancel()
                 }
                 $true
             }
@@ -2875,7 +4976,7 @@ Describe 'Read-only SSAS DMV collector' {
                 } | Should -Throw
             }
             finally {
-                Remove-Variable -Name DeepDiveCancellationSource -Scope Global -ErrorAction SilentlyContinue
+                Remove-Variable -Name DeepDiveCancellationSource -Scope Script -ErrorAction SilentlyContinue
                 $cancellationSource.Dispose()
             }
             $outputDirectory = Join-Path $deepDiveRoot 'runs/deep-run-001/SYN-DD-01/perf/deep-dive'
@@ -2954,9 +5055,18 @@ Describe 'Read-only SSAS DMV collector' {
     }
 
     Context 'Read-only Windows host collector' {
+            BeforeEach {
+                Mock -CommandName Invoke-SsasHealthNumaTopologyQuery -ModuleName SSAS.HealthCheck {
+                    return @([pscustomobject]@{ NodeId = 0; ProcessorGroup = 0; LogicalProcessorCount = 8 })
+                }
+                Mock -CommandName Get-SsasHealthWindowsTimeSource -ModuleName SSAS.HealthCheck {
+                    return 'SYNTHETIC_CUSTOMER_HOST_CANARY'
+                }
+            }
+
             It 'writes allowlisted host and storage evidence without service accounts or IP addresses' {
                 Mock -CommandName Get-CimInstance -ModuleName SSAS.HealthCheck {
-                    param($ClassName, $ComputerName, $Filter, $Credential)
+                    param($ClassName, $ComputerName, $Filter, $Credential, $Namespace)
                     switch ($ClassName) {
                         'Win32_OperatingSystem' {
                             return [pscustomobject]@{
@@ -2976,9 +5086,12 @@ Describe 'Read-only SSAS DMV collector' {
                         'Win32_Processor' {
                             return [pscustomobject]@{
                                 Name = 'Synthetic CPU'; Manufacturer = 'Synthetic'; Family = 1
-                                NumberOfCores = 4; NumberOfLogicalProcessors = 8; MaxClockSpeed = 3000
+                                NumberOfCores = 4; NumberOfEnabledCore = 4; NumberOfLogicalProcessors = 8; MaxClockSpeed = 3000
                                 SocketDesignation = 'CPU0'
                             }
+                        }
+                        'Win32_PowerPlan' {
+                            return [pscustomobject]@{ ElementName = 'High performance'; IsActive = $true }
                         }
                         'Win32_LogicalDisk' {
                             return [pscustomobject]@{ DeviceID = 'C:'; FileSystem = 'NTFS'; DriveType = 3; Size = 100000; FreeSpace = 50000 }
@@ -3022,8 +5135,25 @@ Describe 'Read-only SSAS DMV collector' {
                 $hostText = Get-Content -LiteralPath $hostConfigPath -Raw
                 $hostText | Should -Not -Match 'StartName|do-not-store|sensitive\.example|MACAddress|00:11:22:33:44:55'
                 $null = Test-Json -LiteralPath $hostConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-host-config.schema.json')
+                $invalidHostConfig = Get-Content -LiteralPath $hostConfigPath -Raw | ConvertFrom-Json -AsHashtable
+                $invalidHostConfig.Remove('NumaNodes')
+                $invalidHostConfigPath = Join-Path $TestDrive 'InvalidWindowsHostConfig.json'
+                $invalidHostConfig | ConvertTo-Json -Depth 20 |
+                    Set-Content -LiteralPath $invalidHostConfigPath
+                Test-Json -LiteralPath $invalidHostConfigPath `
+                    -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-host-config.schema.json') `
+                    -ErrorAction SilentlyContinue | Should -BeFalse
                 $null = Test-Json -LiteralPath $storageConfigPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-storage-config.schema.json')
-                Should -Invoke Get-CimInstance -ModuleName SSAS.HealthCheck -Times 8
+                Should -Invoke Get-CimInstance -ModuleName SSAS.HealthCheck -Times 9
+                Should -Invoke Get-CimInstance -ModuleName SSAS.HealthCheck -ParameterFilter {
+                    $ClassName -eq 'Win32_PowerPlan' -and $Namespace -eq 'root\cimv2\power'
+                } -Times 1
+                $hostConfig = Get-Content -LiteralPath $hostConfigPath -Raw | ConvertFrom-Json
+                $hostConfig.NumaNodes[0].LogicalProcessorCount | Should -Be 8
+                $hostConfig.Processors[0].NumberOfEnabledCore | Should -Be 4
+                $hostConfig.PowerPlan[0].PlanCategory | Should -Be 'HighPerformance'
+                $hostConfig.TimeSource[0].SourceCategory | Should -Be 'OtherOrUnclassified'
+                $hostText | Should -Not -Match 'SYNTHETIC_CUSTOMER_HOST_CANARY|High performance'
                 "ServerId,InstanceId,Platform`nSYN-WIN-01,instance-0001,OnPremises" |
                     Set-Content -LiteralPath (Join-Path $windowsPackageRoot 'inventory.csv')
                 [ordered]@{
@@ -3073,6 +5203,87 @@ Describe 'Read-only SSAS DMV collector' {
                 (Get-Content -LiteralPath $hostConfigPath -Raw) | Should -Not -Match 'Synthetic CIM failure'
             }
 
+            It 'keeps optional host captures NotApplicable with reasons when unavailable' {
+                Mock -CommandName Invoke-SsasHealthNumaTopologyQuery -ModuleName SSAS.HealthCheck { return @() }
+                Mock -CommandName Get-SsasHealthWindowsTimeSource -ModuleName SSAS.HealthCheck { return '' }
+                Mock -CommandName Get-CimInstance -ModuleName SSAS.HealthCheck {
+                    param($ClassName)
+                    if ($ClassName -eq 'Win32_OperatingSystem') {
+                        return [pscustomobject]@{ Caption = 'Synthetic'; Version = '1'; BuildNumber = '1'; OSArchitecture = '64-bit'; TotalVisibleMemorySize = 1 }
+                    }
+                    if ($ClassName -eq 'Win32_ComputerSystem') {
+                        return [pscustomobject]@{ NumberOfProcessors = 1; NumberOfLogicalProcessors = 1; TotalPhysicalMemory = 1 }
+                    }
+                    if ($ClassName -eq 'Win32_Processor') {
+                        return [pscustomobject]@{ NumberOfCores = 1; NumberOfEnabledCore = 1; NumberOfLogicalProcessors = 1; MaxClockSpeed = 1000 }
+                    }
+                    if ($ClassName -eq 'Win32_LogicalDisk') {
+                        return [pscustomobject]@{ FileSystem = 'NTFS'; DriveType = 3; Size = 10; FreeSpace = 5 }
+                    }
+                    if ($ClassName -eq 'Win32_PowerPlan') {
+                        $missingClass = [System.InvalidOperationException]::new('Synthetic class missing.')
+                        $missingClass | Add-Member -NotePropertyName StatusCode -NotePropertyValue InvalidClass
+                        throw $missingClass
+                    }
+                    return @()
+                }
+
+                $result = Get-SsasHealthWindowsHostEvidence `
+                    -ComputerName '.' `
+                    -ServerId 'SYN-WIN-05' `
+                    -InstanceId 'SYN-WIN-05\TABULAR' `
+                    -RunId 'synthetic-host-005' `
+                    -OutputRoot (Join-Path $TestDrive 'OptionalWindowsEvidence') `
+                    -Confirm:$false
+
+                $result.Status | Should -Be 'Succeeded'
+                foreach ($name in @('numa-topology', 'power-plan', 'time-source')) {
+                    $component = $result.Components | Where-Object Component -eq $name
+                    $component.Status | Should -Be 'NotApplicable'
+                    $component.StatusReasonCode | Should -Not -BeNullOrEmpty
+                    $component.StatusReason | Should -Not -BeNullOrEmpty
+                }
+                ($result.Components | Where-Object Component -eq 'power-plan').StatusReasonCode |
+                    Should -Be 'OptionalClassUnavailable'
+            }
+
+            It 'keeps optional remote-query errors visible without persisting exception details' {
+                Mock -CommandName Get-SsasHealthWindowsTimeSource -ModuleName SSAS.HealthCheck {
+                    throw [System.InvalidOperationException]::new('SYNTHETIC_CUSTOMER_HOST_CANARY')
+                }
+                Mock -CommandName Get-CimInstance -ModuleName SSAS.HealthCheck {
+                    param($ClassName)
+                    if ($ClassName -eq 'Win32_OperatingSystem') {
+                        return [pscustomobject]@{ Caption = 'Synthetic'; Version = '1'; BuildNumber = '1'; OSArchitecture = '64-bit'; TotalVisibleMemorySize = 1 }
+                    }
+                    if ($ClassName -eq 'Win32_ComputerSystem') {
+                        return [pscustomobject]@{ NumberOfProcessors = 1; NumberOfLogicalProcessors = 1; TotalPhysicalMemory = 1 }
+                    }
+                    if ($ClassName -eq 'Win32_Processor') {
+                        return [pscustomobject]@{ NumberOfCores = 1; NumberOfEnabledCore = 1; NumberOfLogicalProcessors = 1; MaxClockSpeed = 1000 }
+                    }
+                    if ($ClassName -eq 'Win32_LogicalDisk') {
+                        return [pscustomobject]@{ FileSystem = 'NTFS'; DriveType = 3; Size = 10; FreeSpace = 5 }
+                    }
+                    return @()
+                }
+
+                $outputRoot = Join-Path $TestDrive 'FailedOptionalWindowsEvidence'
+                $result = Get-SsasHealthWindowsHostEvidence `
+                    -ComputerName 'synthetic-remote' `
+                    -ServerId 'SYN-WIN-06' `
+                    -InstanceId 'SYN-WIN-06\TABULAR' `
+                    -RunId 'synthetic-host-006' `
+                    -OutputRoot $outputRoot `
+                    -Confirm:$false `
+                    -ErrorAction SilentlyContinue
+
+                $result.Status | Should -Be 'Partial'
+                ($result.Components | Where-Object Component -eq 'time-source').Status | Should -Be 'Failed'
+                $hostText = Get-Content -LiteralPath (Join-Path $outputRoot 'runs/synthetic-host-006/SYN-WIN-06/host/host-config.json') -Raw
+                $hostText | Should -Not -Match 'SYNTHETIC_CUSTOMER_HOST_CANARY'
+            }
+
             It 'does not query CIM or write files under WhatIf' {
                 Mock -CommandName Get-CimInstance -ModuleName SSAS.HealthCheck
                 $outputRoot = Join-Path $TestDrive 'WhatIfWindowsEvidence'
@@ -3087,6 +5298,8 @@ Describe 'Read-only SSAS DMV collector' {
                 $result.Status | Should -Be 'NotCollected'
                 Test-Path $outputRoot | Should -BeFalse
                 Should -Invoke Get-CimInstance -ModuleName SSAS.HealthCheck -Times 0
+                Should -Invoke Invoke-SsasHealthNumaTopologyQuery -ModuleName SSAS.HealthCheck -Times 0
+                Should -Invoke Get-SsasHealthWindowsTimeSource -ModuleName SSAS.HealthCheck -Times 0
             }
 
             It 'marks empty required classes Failed instead of treating absent host evidence as success' {
@@ -3103,6 +5316,87 @@ Describe 'Read-only SSAS DMV collector' {
                 $result.Status | Should -Be 'Failed'
                 @($result.Components | Where-Object { $_.Required -and $_.Status -eq 'Failed' }).Count | Should -Be 4
             }
+    }
+
+    Context 'Windows host collection helpers' {
+        It 'builds a fixed NUMA query and supports local and remote execution paths' {
+            InModuleScope SSAS.HealthCheck {
+                $query = Get-SsasHealthNumaQueryScriptBlock
+                $query | Should -BeOfType ([scriptblock])
+                $query.ToString() | Should -Match 'GetNumaNodeProcessorMaskEx'
+                & $query -CompileOnly | Should -Be 'SsasHealthNumaApiReader'
+
+                Mock -CommandName Get-SsasHealthNumaQueryScriptBlock {
+                    [scriptblock]::Create('[pscustomobject]@{ NodeId = 1; ProcessorGroup = 0; LogicalProcessorCount = 4 }')
+                }
+                $localNodes = @(Invoke-SsasHealthNumaTopologyQuery -ComputerName '.' -IsLocal $true)
+                $localNodes[0].NodeId | Should -Be 1
+
+                Mock -CommandName Invoke-Command {
+                    return @([pscustomobject]@{ NodeId = 2; ProcessorGroup = 1; LogicalProcessorCount = 8 })
+                }
+                $remoteNodes = @(Invoke-SsasHealthNumaTopologyQuery -ComputerName 'synthetic-host' -IsLocal $false)
+                $remoteNodes[0].ProcessorGroup | Should -Be 1
+                $securePassword = ConvertTo-SecureString 'synthetic-only' -AsPlainText -Force
+                $credential = [System.Management.Automation.PSCredential]::new('synthetic-user', $securePassword)
+                $null = Invoke-SsasHealthNumaTopologyQuery -ComputerName 'synthetic-host' -IsLocal $false -Credential $credential
+                Should -Invoke Invoke-Command -Times 2 -ParameterFilter {
+                    $ComputerName -eq 'synthetic-host' -and $Credential.UserName -eq 'synthetic-user'
+                }
+            }
+        }
+
+        It 'classifies time and power sources without retaining free-form names' {
+            InModuleScope SSAS.HealthCheck {
+                ConvertTo-SsasHealthTimeSourceCategory -Source 'Local CMOS Clock' | Should -Be 'LocalClock'
+                ConvertTo-SsasHealthTimeSourceCategory -Source 'VM IC Time Synchronization Provider' |
+                    Should -Be 'VirtualMachineProvider'
+                ConvertTo-SsasHealthTimeSourceCategory -Source 'SYNTHETIC_CUSTOMER_HOST_CANARY' |
+                    Should -Be 'OtherOrUnclassified'
+                ConvertTo-SsasHealthTimeSourceCategory -Source '' | Should -Be 'Unknown'
+                ConvertTo-SsasHealthPowerPlanCategory -PlanName 'Balanced' | Should -Be 'Balanced'
+                ConvertTo-SsasHealthPowerPlanCategory -PlanName 'High performance' | Should -Be 'HighPerformance'
+                ConvertTo-SsasHealthPowerPlanCategory -PlanName 'Power saver' | Should -Be 'PowerSaver'
+                ConvertTo-SsasHealthPowerPlanCategory -PlanName 'Ultimate performance' | Should -Be 'UltimatePerformance'
+                ConvertTo-SsasHealthPowerPlanCategory -PlanName 'SYNTHETIC_CUSTOMER_NAME_CANARY' |
+                    Should -Be 'CustomOrUnknown'
+                Test-SsasHealthCimClassUnavailable -Exception ([pscustomobject]@{ StatusCode = 'InvalidClass' }) |
+                    Should -BeTrue
+                Test-SsasHealthCimClassUnavailable -Exception ([System.InvalidOperationException]::new('Synthetic failure')) |
+                    Should -BeFalse
+            }
+        }
+
+        It 'uses fixed w32tm query arguments and sanitizes non-zero command failures' {
+            InModuleScope SSAS.HealthCheck {
+                function Invoke-SyntheticW32tm {
+                    $script:syntheticW32tmArguments = @($args)
+                    $global:LASTEXITCODE = 0
+                    'SYNTHETIC_CUSTOMER_HOST_CANARY'
+                }
+                Mock -CommandName Get-Command {
+                    [pscustomobject]@{ Source = 'Invoke-SyntheticW32tm' }
+                }
+
+                $source = Get-SsasHealthWindowsTimeSource -ComputerName 'synthetic-target' -IsLocal $false
+                $source | Should -Be 'SYNTHETIC_CUSTOMER_HOST_CANARY'
+                $script:syntheticW32tmArguments -join ' ' |
+                    Should -Be '/query /computer:synthetic-target /source'
+                $source = Get-SsasHealthWindowsTimeSource -ComputerName '.' -IsLocal $true
+                $source | Should -Be 'SYNTHETIC_CUSTOMER_HOST_CANARY'
+                $script:syntheticW32tmArguments -join ' ' | Should -Be '/query /source'
+
+                function Invoke-FailingSyntheticW32tm {
+                    $global:LASTEXITCODE = 7
+                    'SYNTHETIC_CUSTOMER_HOST_CANARY'
+                }
+                Mock -CommandName Get-Command {
+                    [pscustomobject]@{ Source = 'Invoke-FailingSyntheticW32tm' }
+                }
+                { Get-SsasHealthWindowsTimeSource -ComputerName 'synthetic-target' -IsLocal $false } |
+                    Should -Throw '*non-zero exit code*'
+            }
+        }
     }
 
     AfterAll {
@@ -3257,6 +5551,41 @@ Describe 'Read-only SSAS DMV collector' {
         Should -Invoke Invoke-ASCmd -ModuleName SSAS.HealthCheck -Times 5
     }
 
+    It 'collects only the approved model compatibility and storage-mode fields' {
+        Mock -CommandName Invoke-ASCmd -ModuleName SSAS.HealthCheck {
+            param($Server, $Query, $Database)
+            if ($Query -like '*DISCOVER_SCHEMA_ROWSETS*') {
+                return '<root><row><SchemaName>DBSCHEMA_CATALOGS</SchemaName></row><row><SchemaName>DISCOVER_PROPERTIES</SchemaName></row><row><SchemaName>TMSCHEMA_MODEL</SchemaName></row></root>'
+            }
+            if ($Query -eq 'SELECT CATALOG_NAME FROM $SYSTEM.DBSCHEMA_CATALOGS') {
+                return '<root><row><CATALOG_NAME>SyntheticModel</CATALOG_NAME></row></root>'
+            }
+            if ($Query -eq "SELECT PropertyName, Value FROM `$SYSTEM.DISCOVER_PROPERTIES WHERE PropertyName IN ('ProductVersion', 'ProductLevel', 'Edition', 'ServerMode', 'ServerType')") {
+                return '<root><row><PropertyName>ServerMode</PropertyName><Value>TABULAR</Value></row></root>'
+            }
+            if ($Query -eq 'SELECT CompatibilityLevel, DefaultMode FROM $SYSTEM.TMSCHEMA_MODEL' -and $Database -eq 'SyntheticModel') {
+                return '<root><row><CompatibilityLevel>1600</CompatibilityLevel><DefaultMode>1</DefaultMode></row></root>'
+            }
+            throw "Unexpected query in test: $Query"
+        }
+
+        $outputRoot = Join-Path $TestDrive 'DmvModelCompatibility'
+        $result = Get-SsasHealthSSASDmvEvidence `
+            -Server 'synthetic-server' `
+            -ServerId 'SYN-SSAS-MODEL-01' `
+            -InstanceId 'SYN-SSAS-MODEL-01\TABULAR' `
+            -RunId 'synthetic-model-001' `
+            -OutputRoot $outputRoot `
+            -Confirm:$false
+
+        $result.Status | Should -Be 'Succeeded'
+        ($result.Rowsets | Where-Object Rowset -eq 'TMSCHEMA_MODEL').Status | Should -Be 'Succeeded'
+        $modelPath = Join-Path $outputRoot 'runs/synthetic-model-001/SYN-SSAS-MODEL-01/ssas/dmv/catalog-0001/TMSCHEMA_MODEL.xml'
+        Get-Content -LiteralPath $modelPath -Raw | Should -Match '<CompatibilityLevel>1600</CompatibilityLevel>'
+        Get-Content -LiteralPath $modelPath -Raw | Should -Not -Match 'SyntheticModel'
+        Should -Invoke Invoke-ASCmd -ModuleName SSAS.HealthCheck -Times 4
+    }
+
     It 'projects DMV queries and redacts sensitive values before raw evidence is written' {
         Mock -CommandName Invoke-ASCmd -ModuleName SSAS.HealthCheck {
             param($Server, $Query, $Database)
@@ -3332,6 +5661,7 @@ Describe 'Read-only SSAS DMV collector' {
 Describe 'Read-only Azure VM evidence collector' {
     BeforeAll {
         $script:AzureTestResourceId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/syn-azure-01'
+        $script:AzureTestNetworkInterfaceResourceId = '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Network/networkInterfaces/syn-azure-nic-01'
 
         function New-SyntheticAzureDirectPackage {
             param(
@@ -3471,6 +5801,46 @@ Describe 'Read-only Azure VM evidence collector' {
             if ($Method -ne 'Get' -or $Headers.Authorization -ne 'Bearer synthetic-token') {
                 throw [System.InvalidOperationException]::new('Synthetic request contract mismatch.')
             }
+            if ($Uri -match '/providers/Microsoft\.Network/networkInterfaces/') {
+                return [pscustomobject]@{
+                    id = $script:AzureTestNetworkInterfaceResourceId
+                    tags = @{ 'SYNTHETIC-EXCLUDED' = 'SYNTHETIC-EXCLUDED' }
+                    properties = [pscustomobject]@{
+                        enableAcceleratedNetworking = $true
+                        enableIPForwarding = $false
+                        networkSecurityGroup = [pscustomobject]@{ id = 'SYNTHETIC-EXCLUDED' }
+                        ipConfigurations = @(
+                            [pscustomobject]@{
+                                properties = [pscustomobject]@{
+                                    subnet = [pscustomobject]@{ id = 'SYNTHETIC-EXCLUDED' }
+                                    publicIPAddress = [pscustomobject]@{ id = 'SYNTHETIC-EXCLUDED'; properties = [pscustomobject]@{ ipAddress = 'SYNTHETIC-EXCLUDED' } }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            if ($Uri -match '/virtualMachines/.+/extensions\?') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{
+                            name = 'SYNTHETIC-EXCLUDED'
+                            id = 'SYNTHETIC-EXCLUDED'
+                            tags = @{ 'SYNTHETIC-EXCLUDED' = 'SYNTHETIC-EXCLUDED' }
+                            properties = @{
+                                publisher = 'Synthetic.Publisher'
+                                type = 'SyntheticExtension'
+                                typeHandlerVersion = '1.2.3'
+                                autoUpgradeMinorVersion = $true
+                                enableAutomaticUpgrade = $false
+                                provisioningState = 'Succeeded'
+                                settings = @{ marker = 'SYNTHETIC-EXCLUDED' }
+                                protectedSettings = @{ marker = 'SYNTHETIC-EXCLUDED' }
+                            }
+                        }
+                    )
+                }
+            }
             if ($Uri -match '/providers/Microsoft\.Insights/metrics\?') {
                 $encodedName = [regex]::Match($Uri, '[?&]metricnames=([^&]+)').Groups[1].Value
                 $metricName = [uri]::UnescapeDataString($encodedName)
@@ -3499,7 +5869,21 @@ Describe 'Read-only Azure VM evidence collector' {
                 location = 'synthetic-region'
                 properties = @{
                     hardwareProfile = @{ vmSize = 'Standard_D4s_v5' }
-                    storageProfile = @{ osDisk = @{ osType = 'Windows' } }
+                    storageProfile = @{
+                        osDisk = @{
+                            osType = 'Windows'; name = 'SYNTHETIC-EXCLUDED'; caching = 'ReadWrite'
+                            diskSizeGB = 128; managedDisk = @{ id = 'SYNTHETIC-EXCLUDED'; storageAccountType = 'Premium_LRS' }
+                            writeAcceleratorEnabled = $false; diffDiskSettings = @{ option = 'Local' }
+                        }
+                        dataDisks = @(
+                            @{ lun = 0; name = 'SYNTHETIC-EXCLUDED'; caching = 'None'; diskSizeGB = 256 }
+                        )
+                    }
+                    networkProfile = @{
+                        networkInterfaces = @(
+                            @{ id = $script:AzureTestNetworkInterfaceResourceId; properties = @{ primary = $true } }
+                        )
+                    }
                     provisioningState = 'Succeeded'
                     instanceView = @{ statuses = @([pscustomobject]@{ code = 'PowerState/running' }) }
                 }
@@ -3516,22 +5900,43 @@ Describe 'Read-only Azure VM evidence collector' {
             -ApproveAzureRead `
             -Confirm:$false
 
+        $result.VmStatus | Should -Be 'Succeeded'
+        $result.MetricsStatus | Should -Be 'Succeeded'
+        $result.DiskStatus | Should -Be 'Succeeded'
+        $result.NetworkStatus | Should -Be 'Succeeded'
+        $result.ExtensionStatus | Should -Be 'Succeeded'
         $result.Status | Should -Be 'Succeeded'
         $result.MetricCount | Should -Be 7
+        $result.DiskCount | Should -Be 2
+        $result.NetworkInterfaceCount | Should -Be 1
+        $result.ExtensionCount | Should -Be 1
         $result.FailureCount | Should -Be 0
         $vmPath = Join-Path $outputRoot 'runs/azure-success-001/SYN-AZURE-01/azure/vm-inventory.json'
         $metricsPath = Join-Path $outputRoot 'runs/azure-success-001/SYN-AZURE-01/azure/monitor-metrics.json'
+        $disksPath = Join-Path $outputRoot 'runs/azure-success-001/SYN-AZURE-01/azure/disks.json'
+        $networkPath = Join-Path $outputRoot 'runs/azure-success-001/SYN-AZURE-01/azure/network.json'
+        $extensionsPath = Join-Path $outputRoot 'runs/azure-success-001/SYN-AZURE-01/azure/extensions.json'
         Test-Json -LiteralPath $vmPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/azure-vm-evidence.schema.json') |
             Should -BeTrue
         Test-Json -LiteralPath $metricsPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/azure-monitor-metrics.schema.json') |
             Should -BeTrue
-        (Get-Content -LiteralPath $metricsPath -Raw) | Should -Not -Match 'synthetic-token|SYNTHETIC-EXCLUDED'
+        Test-Json -LiteralPath $disksPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/azure-disks.schema.json') |
+            Should -BeTrue
+        Test-Json -LiteralPath $networkPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/azure-network.schema.json') |
+            Should -BeTrue
+        Test-Json -LiteralPath $extensionsPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/azure-extensions.schema.json') |
+            Should -BeTrue
+        $combinedEvidence = @($vmPath, $metricsPath, $disksPath, $networkPath, $extensionsPath) |
+            ForEach-Object { Get-Content -LiteralPath $_ -Raw } | Join-String -Separator "`n"
+        $combinedEvidence | Should -Not -Match 'synthetic-token|SYNTHETIC-EXCLUDED'
         $metrics = Get-Content -LiteralPath $metricsPath -Raw | ConvertFrom-Json
         $metrics.Metrics.Count | Should -Be 7
         $metrics.Metrics[0].Samples[0].Value | Should -Be 2.5
-        Test-Path $vmPath | Should -BeTrue
-        Test-Path $metricsPath | Should -BeTrue
-        Should -Invoke -CommandName Invoke-RestMethod -ModuleName SSAS.HealthCheck -Times 8
+        (Get-Content -LiteralPath $networkPath -Raw | ConvertFrom-Json).Interfaces[0].PublicIpConfigured | Should -BeTrue
+        (Get-Content -LiteralPath $disksPath -Raw | ConvertFrom-Json).Disks[0].StorageAccountType | Should -Be 'Premium_LRS'
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $outputRoot -RunId 'azure-success-001' -CollectionMode Direct -Confirm:$false
+        (Import-SsasHealthOfflineEvidence -PackageRoot $outputRoot).ExecutedContent | Should -BeFalse
+        Should -Invoke -CommandName Invoke-RestMethod -ModuleName SSAS.HealthCheck -Times 10
     }
 
     It 'isolates metric HTTP failures and keeps Azure completeness incomplete' {
@@ -3628,6 +6033,81 @@ Describe 'Read-only Azure VM evidence collector' {
         $cancellation.Dispose()
     }
 
+    It 'keeps earlier Azure packages complete when optional depth artifacts are absent' {
+        $outputRoot = Join-Path $TestDrive 'AzureDepthBackwardCompatibility'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $outputRoot
+        $azureDirectory = Join-Path $outputRoot 'runs/synthetic-pilot-001/SYN-AZURE-01/azure'
+        foreach ($fileName in @('disks.json', 'network.json', 'extensions.json')) {
+            Remove-Item -LiteralPath (Join-Path $azureDirectory $fileName) -Force
+        }
+
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $outputRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport
+        $completeness = Test-SsasHealthEvidenceCompleteness -PackageRoot $outputRoot
+
+        ($completeness.Servers | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Complete'
+    }
+
+    It 'accepts a successful Azure extension read with no installed extensions' {
+        $outputRoot = Join-Path $TestDrive 'AzureNoExtensions'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $outputRoot
+        $extensionsPath = Join-Path $outputRoot 'runs/synthetic-pilot-001/SYN-AZURE-01/azure/extensions.json'
+        $extensions = Get-Content -LiteralPath $extensionsPath -Raw | ConvertFrom-Json -AsHashtable
+        $extensions.Extensions = @()
+        $extensions | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $extensionsPath -Encoding utf8
+
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $outputRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport
+        $completeness = Test-SsasHealthEvidenceCompleteness -PackageRoot $outputRoot
+
+        ($completeness.Servers | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Complete'
+    }
+
+    It 'keeps Azure completeness incomplete when a present optional depth artifact fails' {
+        $outputRoot = Join-Path $TestDrive 'AzureDepthFailure'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $outputRoot
+        $disksPath = Join-Path $outputRoot 'runs/synthetic-pilot-001/SYN-AZURE-01/azure/disks.json'
+        $disks = Get-Content -LiteralPath $disksPath -Raw | ConvertFrom-Json -AsHashtable
+        $disks.Status = 'Failed'
+        $disks.Disks = @()
+        $disks.ErrorCode = 'System.TimeoutException'
+        $disks | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $disksPath -Encoding utf8
+
+        $null = New-SsasHealthEvidenceManifest -PackageRoot $outputRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport
+        $completeness = Test-SsasHealthEvidenceCompleteness -PackageRoot $outputRoot
+
+        ($completeness.Servers | Where-Object ServerId -eq 'SYN-AZURE-01').Status | Should -Be 'Incomplete'
+    }
+
+    It 'rejects resource identity fields in the Azure network allowlist' {
+        $outputRoot = Join-Path $TestDrive 'AzureNetworkAllowlist'
+        & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $outputRoot
+        $networkPath = Join-Path $outputRoot 'runs/synthetic-pilot-001/SYN-AZURE-01/azure/network.json'
+        $network = Get-Content -LiteralPath $networkPath -Raw | ConvertFrom-Json -AsHashtable
+        $network.ResourceId = $script:AzureTestNetworkInterfaceResourceId
+        $network | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $networkPath -Encoding utf8
+
+        {
+            New-SsasHealthEvidenceManifest -PackageRoot $outputRoot -RunId 'synthetic-pilot-001' -CollectionMode OfflineExport
+        } | Should -Throw '*schema*'
+    }
+
+    It 'accepts only a valid same-subscription Azure network interface reference' {
+        InModuleScope SSAS.HealthCheck -Parameters @{
+            ParentVmId = $script:AzureTestResourceId
+            NetworkInterfaceId = $script:AzureTestNetworkInterfaceResourceId
+        } {
+            Test-SsasHealthAzureNetworkInterfaceResourceId -ResourceId $NetworkInterfaceId -ParentVmResourceId $ParentVmId |
+                Should -BeTrue
+            Test-SsasHealthAzureNetworkInterfaceResourceId `
+                -ResourceId '/subscriptions/10000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Network/networkInterfaces/syn-azure-nic-01' `
+                -ParentVmResourceId $ParentVmId |
+                Should -BeFalse
+            Test-SsasHealthAzureNetworkInterfaceResourceId `
+                -ResourceId '/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Network/virtualNetworks/syn-network' `
+                -ParentVmResourceId $ParentVmId |
+                Should -BeFalse
+        }
+    }
+
     It 'rejects Azure evidence with mismatched inventory provenance or paired capture IDs' {
         $resourceMismatchRoot = Join-Path $TestDrive 'AzureResourceProvenanceMismatch'
         & (Join-Path $PSScriptRoot '../tools/New-SyntheticEvidence.ps1') -OutputRoot $resourceMismatchRoot
@@ -3681,6 +6161,9 @@ Describe 'Azure direct collector orchestration' {
             TestStatusSchemaPath = (Join-Path $PSScriptRoot '../schemas/raw/direct-run-status.schema.json')
         } {
             Mock -CommandName Get-SsasHealthSSASDmvEvidence -ModuleName SSAS.HealthCheck {
+                [pscustomobject]@{ Status = 'Succeeded' }
+            }
+            Mock -CommandName Get-SsasHealthSSASConfigEvidence -ModuleName SSAS.HealthCheck {
                 [pscustomobject]@{ Status = 'Succeeded' }
             }
             Mock -CommandName Get-SsasHealthWindowsHostEvidence -ModuleName SSAS.HealthCheck {
@@ -3978,6 +6461,7 @@ Describe 'Azure direct collector orchestration' {
             } {
                 foreach ($collectorName in @(
                         'Get-SsasHealthSSASDmvEvidence',
+                        'Get-SsasHealthSSASConfigEvidence',
                         'Get-SsasHealthWindowsHostEvidence',
                         'Get-SsasHealthWindowsPerfCounterEvidence'
                     )) {

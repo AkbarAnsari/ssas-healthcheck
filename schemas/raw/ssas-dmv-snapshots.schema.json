@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/ssas-dmv-snapshots.schema.json",
+  "title": "Minimized SSAS DMV Deep Dive snapshots",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "SchemaVersion", "CollectorName", "CollectionMode", "RunId", "ServerId", "InstanceId", "CaptureId",
+    "ParentCaptureId", "Status", "DiscoveryStatus", "StopReason", "StartedAtUtc", "EndedAtUtc", "DurationMilliseconds",
+    "RequestedDurationSeconds", "SampleIntervalSeconds", "MaximumSamples", "PlannedSampleCount",
+    "MaximumRowsPerRowset", "MaximumOutputBytes", "SampleCount", "Samples"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "CollectorName": { "const": "Get-SsasHealthSSASDmvSnapshotEvidence" },
+    "CollectionMode": { "const": "Direct" },
+    "RunId": { "$ref": "#/$defs/pathAlias" },
+    "ServerId": { "$ref": "#/$defs/pathAlias" },
+    "InstanceId": { "type": "string", "pattern": "^instance-[0-9]{4,6}$" },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "ParentCaptureId": {
+      "type": ["string", "null"],
+      "pattern": "^[A-Za-z0-9._-]{3,129}-[0-9]{8}T[0-9]{6}\\.[0-9]{7}Z$"
+    },
+    "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
+    "DiscoveryStatus": { "enum": ["Available", "Unavailable"] },
+    "StopReason": { "enum": ["SampleLimit", "WindowElapsed", "NoSupportedRowsets"] },
+    "StartedAtUtc": { "$ref": "#/$defs/timestamp" },
+    "EndedAtUtc": { "$ref": "#/$defs/timestamp" },
+    "DurationMilliseconds": { "$ref": "#/$defs/metric" },
+    "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 300 },
+    "SampleIntervalSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "MaximumSamples": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "PlannedSampleCount": { "type": "integer", "minimum": 1, "maximum": 60 },
+    "MaximumRowsPerRowset": { "type": "integer", "minimum": 1, "maximum": 500 },
+    "MaximumOutputBytes": { "type": "integer", "minimum": 1024, "maximum": 8388608 },
+    "SampleCount": { "type": "integer", "minimum": 0, "maximum": 60 },
+    "Samples": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/sample" } }
+  },
+  "$defs": {
+    "pathAlias": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{7}Z$" },
+    "metric": { "type": "integer", "minimum": 0 },
+    "spid": { "type": "string", "pattern": "^spid-[0-9a-f]{32}$" },
+    "sessionSpid": { "type": "string", "pattern": "^session-spid-[0-9a-f]{32}$" },
+    "session": { "type": "string", "pattern": "^session-[0-9a-f]{32}$" },
+    "transaction": { "type": "string", "pattern": "^transaction-[0-9a-f]{32}$" },
+    "sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["SampleIndex", "TimestampUtc", "ElapsedMilliseconds", "Rowsets"],
+      "properties": {
+        "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 59 },
+        "TimestampUtc": { "$ref": "#/$defs/timestamp" },
+        "ElapsedMilliseconds": { "type": "integer", "minimum": 0, "maximum": 299999 },
+        "Rowsets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "DISCOVER_SESSIONS", "DISCOVER_COMMANDS", "DISCOVER_JOBS",
+            "DISCOVER_LOCKS", "DISCOVER_TRANSACTIONS", "DISCOVER_MEMORYGRANT"
+          ],
+          "properties": {
+            "DISCOVER_SESSIONS": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/sessions" } } }
+            },
+            "DISCOVER_COMMANDS": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/commands" } } }
+            },
+            "DISCOVER_JOBS": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/jobs" } } }
+            },
+            "DISCOVER_LOCKS": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/locks" } } }
+            },
+            "DISCOVER_TRANSACTIONS": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/transactions" } } }
+            },
+            "DISCOVER_MEMORYGRANT": {
+              "$ref": "#/$defs/rowset",
+              "properties": { "Rows": { "items": { "$ref": "#/$defs/memoryGrant" } } }
+            }
+          }
+        }
+      }
+    },
+    "rowset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Status", "ReasonCodes", "ObservedAtUtc", "Rows"],
+      "properties": {
+        "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotSupported"] },
+        "ReasonCodes": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "WindowElapsed", "RowsetNotAdvertised", "RowsetRejected", "ColumnRejected", "QueryFailed",
+              "InvalidResponse", "ResponseByteLimit", "ReducedProjection", "RowLimit", "MissingOrInvalidFields"
+            ]
+          }
+        },
+        "ObservedAtUtc": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/timestamp" }] },
+        "Rows": { "type": "array", "maxItems": 500 }
+      }
+    },
+    "sessions": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "SessionSpidAlias": { "$ref": "#/$defs/sessionSpid" },
+        "SessionAlias": { "$ref": "#/$defs/session" },
+        "StateCode": { "$ref": "#/$defs/metric" },
+        "CpuTimeMs": { "$ref": "#/$defs/metric" },
+        "ElapsedTimeMs": { "$ref": "#/$defs/metric" },
+        "UsedMemory": { "$ref": "#/$defs/metric" }
+      }
+    },
+    "commands": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "SessionSpidAlias": { "$ref": "#/$defs/sessionSpid" },
+        "CommandCount": { "$ref": "#/$defs/metric" },
+        "ElapsedTimeMs": { "$ref": "#/$defs/metric" },
+        "CpuTimeMs": { "$ref": "#/$defs/metric" }
+      }
+    },
+    "jobs": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "SpidAlias": { "$ref": "#/$defs/spid" },
+        "JobAlias": { "type": "string", "pattern": "^job-[0-9a-f]{32}$" },
+        "TotalTimeMs": { "$ref": "#/$defs/metric" },
+        "ExecutionTimeMs": { "$ref": "#/$defs/metric" }
+      }
+    },
+    "locks": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "SpidAlias": { "$ref": "#/$defs/spid" },
+        "LockAlias": { "type": "string", "pattern": "^lock-[0-9a-f]{32}$" },
+        "TransactionAlias": { "$ref": "#/$defs/transaction" },
+        "StateCode": { "$ref": "#/$defs/metric" },
+        "LockType": { "$ref": "#/$defs/metric" }
+      }
+    },
+    "transactions": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "TransactionAlias": { "$ref": "#/$defs/transaction" },
+        "SessionAlias": { "$ref": "#/$defs/session" },
+        "ElapsedTimeMs": { "$ref": "#/$defs/metric" },
+        "CpuTimeMs": { "$ref": "#/$defs/metric" }
+      }
+    },
+    "memoryGrant": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "SpidAlias": { "$ref": "#/$defs/spid" },
+        "MemoryGranted": { "$ref": "#/$defs/metric" },
+        "MemoryUsed": { "$ref": "#/$defs/metric" },
+        "Blocked": { "type": "boolean" }
+      }
+    }
+  }
+}

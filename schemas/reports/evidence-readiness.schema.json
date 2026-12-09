@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/reports/evidence-readiness.schema.json",
+  "title": "Per-server evidence readiness report",
+  "type": "object",
+  "required": ["EvidenceReadinessSchemaVersion", "RunId", "Status", "ServerCount", "Servers"],
+  "properties": {
+    "EvidenceReadinessSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "Status": { "enum": ["Complete", "Incomplete"] },
+    "ServerCount": { "type": "integer", "minimum": 0 },
+    "Servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "InstanceId", "Platform", "Status", "ArtifactCount", "MissingKinds", "Capabilities"],
+        "properties": {
+          "ServerId": { "type": "string", "minLength": 1 },
+          "InstanceId": { "type": "string", "minLength": 1 },
+          "Platform": { "type": "string", "minLength": 1 },
+          "Status": { "enum": ["Complete", "Incomplete"] },
+          "ArtifactCount": { "type": "integer", "minimum": 0 },
+          "MissingKinds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+          "Capabilities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["CapabilityId", "Status", "ReasonCode", "Reason", "EvidenceIds"],
+              "properties": {
+                "CapabilityId": { "type": "string", "minLength": 1 },
+                "Status": { "enum": ["Complete", "Incomplete", "NotApplicable"] },
+                "ReasonCode": { "type": ["string", "null"] },
+                "Reason": { "type": ["string", "null"] },
+                "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+              },
+              "allOf": [
+                {
+                  "if": { "properties": { "Status": { "const": "NotApplicable" } }, "required": ["Status"] },
+                  "then": {
+                    "properties": {
+                      "ReasonCode": { "type": "string", "minLength": 1 },
+                      "Reason": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                }
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

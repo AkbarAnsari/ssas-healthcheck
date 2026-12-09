@@ -31,11 +31,13 @@ function Get-SsasHealthServerCompleteness {
         [AllowEmptyCollection()]
         [object[]] $Artifacts,
         [Parameter(Mandatory)]
-        [object] $Requirements
+        [object] $Requirements,
+        [string] $PackageRoot
     )
 
     $successfulArtifacts = @($Artifacts | Where-Object Status -eq 'Succeeded')
-    $capabilities = @(Get-SsasHealthCapabilityResult -Server $Server -Artifacts $Artifacts -Requirements $Requirements)
+    $capabilities = @(Get-SsasHealthCapabilityResult -Server $Server -Artifacts $Artifacts `
+            -Requirements $Requirements -PackageRoot $PackageRoot)
     $missing = @($capabilities | Where-Object Status -ne 'Complete' | ForEach-Object Id)
     [ordered]@{
         ServerId = [string]$Server.ServerId
@@ -85,10 +87,11 @@ function Read-SsasHealthVerifiedCompleteness {
         Get-SsasHealthServerCompleteness `
             -Server $partitions[$serverId].Server `
             -Artifacts @($partitions[$serverId].Evidence) `
-            -Requirements $requirements
+            -Requirements $requirements `
+            -PackageRoot $VerifiedCanonical.PackageRoot
     }
     $expected = [ordered]@{
-        CompletenessSchemaVersion = '1.1.0'
+        CompletenessSchemaVersion = '1.2.0'
         RunId = [string]$VerifiedCanonical.Canonical.RunId
         Status = if (@($expectedServers | Where-Object Status -eq 'Incomplete').Count -gt 0) { 'Incomplete' } else { 'Complete' }
         ManifestVerified = $true
@@ -143,6 +146,17 @@ function Read-SsasHealthVerifiedRuleResultSet {
     $pairs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     $ruleIdsByServer = @{}
     $ruleDefinitions = @{}
+    $fieldCatalog = Get-SsasHealthCanonicalRuleFieldCatalog
+    $entityPath = Join-Path (Split-Path -Parent $fullPath | Split-Path -Parent) '2.0.0/canonical-entities.json'
+    $entityDocument = if (Test-Path -LiteralPath $entityPath) {
+        (Read-SsasHealthVerifiedCanonicalEntitySet -Path $entityPath).EntitySet
+    } else { $null }
+    $entitySetsByServer = @{}
+    if ($null -ne $entityDocument) {
+        foreach ($serverId in @($partitions.Keys)) {
+            $entitySetsByServer[$serverId] = $entityDocument
+        }
+    }
     foreach ($result in @($document.Results)) {
         $serverId = [string]$result.ServerId
         if (-not $partitions.ContainsKey($serverId)) {
@@ -166,20 +180,23 @@ function Read-SsasHealthVerifiedRuleResultSet {
         $expectedEvidenceIds = @($successfulEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
         $resultEvidenceIds = @($result.EvidenceIds | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         if (@($result.EvidenceIds).Count -ne $resultEvidenceIds.Count -or
-            (Test-SsasHealthCanonicalValueEqual -Expected $expectedEvidenceIds -Actual $resultEvidenceIds) -eq $false) {
+            @($resultEvidenceIds | Where-Object { $_ -cnotin $expectedEvidenceIds }).Count -gt 0 -or
+            ($result.Operator -in @('EvidenceKindPresent', 'EvidenceCountAtLeast') -and
+                (Test-SsasHealthCanonicalValueEqual -Expected $expectedEvidenceIds -Actual $resultEvidenceIds) -eq $false)) {
             throw [System.IO.InvalidDataException]::new("Rule result contains duplicate or fabricated EvidenceIds, including cross-server references, for its server partition: $serverId/$($result.RuleId)")
         }
-        $expectedAssociation = if ($expectedEvidenceIds.Count -eq 0) {
+        $expectedAssociation = if ($resultEvidenceIds.Count -eq 0) {
             'ServerBoundMissingEvidence'
         }
         else {
             'VerifiedSameServerEvidence'
         }
-        if ([string]$result.EvidenceAssociation -cne $expectedAssociation) {
+        if (        [string]$result.EvidenceAssociation -cne $expectedAssociation) {
             throw [System.IO.InvalidDataException]::new("Rule result has invalid empty-evidence semantics for its server partition: $serverId/$($result.RuleId)")
         }
 
-        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $partition.Server -Artifacts $allServerEvidence -Requirements $requirements)
+        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $partition.Server -Artifacts $allServerEvidence `
+                -Requirements $requirements -PackageRoot $VerifiedCanonical.PackageRoot)
         $observedCount = $successfulEvidence.Count
         $passed = $false
         $observedMatches = $false
@@ -187,7 +204,7 @@ function Read-SsasHealthVerifiedRuleResultSet {
             'EvidenceKindPresent' {
                 $expectedKind = [string]$result.Expected
                 $passed = $expectedKind -in $observedKinds
-                $actualKinds = @($result.Observed | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+                $actualKinds = @($result.Observed | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
                 $observedMatches = Test-SsasHealthCanonicalValueEqual -Expected @($observedKinds | Sort-Object -Unique) -Actual $actualKinds
             }
             'EvidenceCountAtLeast' {
@@ -195,19 +212,40 @@ function Read-SsasHealthVerifiedRuleResultSet {
                 $observedMatches = [int]$result.Observed -eq $observedCount
             }
             default {
-                throw [System.IO.InvalidDataException]::new("Rule result uses an unsupported operator: $($result.Operator)")
+                $rule = @{
+                    RuleId = $result.RuleId; Operator = $result.Operator; Entity = $result.Entity
+                    Field = $result.Field; DenominatorField = $result.DenominatorField; Value = $result.Expected
+                    Applicability = if ($result.MinimumPeers) { 'PeerGroup' }
+                        elseif ($result.RequiredEntity) { 'SupportedCapability' }
+                        elseif (@($result.Platforms).Count -gt 0) { 'Platform' } else { 'Always' }
+                    Platforms = $result.Platforms
+                    RequiredEntity = $result.RequiredEntity; MinimumPeers = $result.MinimumPeers
+                    Aggregate = $result.Aggregate; Filter = $result.Filter
+                }
+                if ($null -eq $entityDocument) {
+                    throw [IO.InvalidDataException]::new('Typed rule validation requires canonical entity schema 2.0.0.')
+                }
+                $typed = Invoke-SsasHealthTypedRule -Rule $rule -EntitySet $entitySetsByServer[$serverId] `
+                    -Server $partition.Server -EntitySetsByServer $entitySetsByServer -FieldCatalog $fieldCatalog
+                $passed = $typed.Passed
+                $observedMatches = Test-SsasHealthCanonicalValueEqual -Expected $typed.Observed -Actual $result.Observed
+                if ([string]$result.AssessmentStatus -cne [string]$typed.AssessmentStatus -or
+                    [string]$result.Applicability -cne [string]$typed.Applicability) {
+                    $observedMatches = $false
+                }
             }
         }
         if (-not $observedMatches -or
-            [bool]$result.Passed -ne $passed -or
-            [string]$result.ReasonCode -cne $(if ($passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' })) {
+            ($null -ne $result.Passed -and [bool]$result.Passed -ne $passed) -or
+            [string]$result.ReasonCode -cne $(if ($null -eq $passed) { if ($result.AssessmentStatus -eq 'NotApplicable') { 'RuleNotApplicable' } else { 'RuleEvidenceMissing' } } elseif ($passed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' })) {
             throw [System.IO.InvalidDataException]::new("Rule result does not match its verified server evidence: $serverId/$($result.RuleId)")
         }
-        if ($resultEvidenceIds.Count -eq 0) {
+        if ($resultEvidenceIds.Count -eq 0 -and $result.AssessmentStatus -cne 'MissingEvidence') {
             $serverCompleteness = Get-SsasHealthServerCompleteness `
                 -Server $partition.Server `
                 -Artifacts $allServerEvidence `
-                -Requirements $requirements
+                -Requirements $requirements `
+                -PackageRoot $VerifiedCanonical.PackageRoot
             if ($passed -or [string]$serverCompleteness.Status -cne 'Incomplete') {
                 throw [System.IO.InvalidDataException]::new("Rule result uses empty EvidenceIds without an explicit incomplete server-bound condition: $serverId/$($result.RuleId)")
             }
@@ -216,10 +254,25 @@ function Read-SsasHealthVerifiedRuleResultSet {
         $definition = [ordered]@{
             Title = [string]$result.Title
             Severity = [string]$result.Severity
+            RuleClass = [string]$result.RuleClass
+            Category = [string]$result.Category
+            Entity = $result.Entity
+            Field = $result.Field
+            DenominatorField = $result.DenominatorField
+            Filter = $result.Filter
+            Aggregate = $result.Aggregate
+            Platforms = $result.Platforms
+            RequiredEntity = $result.RequiredEntity
+            MinimumPeers = $result.MinimumPeers
+            HardTrigger = [bool]$result.HardTrigger
+            Hypothesis = [bool]$result.Hypothesis
+            EvidenceGap = [string]$result.EvidenceGap
             Operator = [string]$result.Operator
             Expected = $result.Expected
             FindingDescription = $result.FindingDescription
+            Impact = [string]$result.Impact
             RecommendationText = $result.RecommendationText
+            ValidationMethod = [string]$result.ValidationMethod
         }
         if ($ruleDefinitions.ContainsKey([string]$result.RuleId)) {
             if (-not (Test-SsasHealthCanonicalValueEqual -Expected $ruleDefinitions[[string]$result.RuleId] -Actual $definition)) {
@@ -255,42 +308,96 @@ function Get-SsasHealthTriageDecision {
         [object] $Completeness,
         [Parameter(Mandatory)]
         [AllowEmptyCollection()]
-        [object[]] $RuleResults
+        [object[]] $RuleResults,
+        [System.Collections.IDictionary] $CriticalityModifiers = @{}
     )
 
-    $severityRank = @{ Informational = 0; Low = 1; Medium = 2; High = 3; Critical = 4 }
-    $scorePenalty = @{ Informational = 0; Low = 5; Medium = 10; High = 25; Critical = 40 }
-    $failedRules = @($RuleResults | Where-Object { -not $_.Passed })
-    $highRisk = @($failedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 3 }).Count -gt 0
-    $review = @($failedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 1 }).Count -gt 0
-    $status = if ($Completeness.Status -ne 'Complete') {
+    $failedRules = @($RuleResults | Where-Object {
+        ($null -eq $_.AssessmentStatus -or $_.AssessmentStatus -ceq 'Evaluated') -and -not $_.Passed
+    })
+    $missingRules = @($RuleResults | Where-Object { $_.AssessmentStatus -ceq 'MissingEvidence' })
+    $severityPoints = @{
+        Informational = [decimal]1
+        Low = [decimal]3
+        Medium = [decimal]5
+        High = [decimal]8
+        Critical = [decimal]8
+    }
+    $exceptionPoints = [decimal]0
+    $evidenceGapPoints = [decimal]0
+    foreach ($rule in $failedRules) {
+        $points = $severityPoints[[string]$rule.Severity]
+        if ([bool]$rule.Hypothesis) {
+            $points *= [decimal]0.5
+        }
+        $exceptionPoints += $points
+        switch ([string]$rule.EvidenceGap) {
+            'Optional' { $evidenceGapPoints += [decimal]1 }
+            'Required' { $evidenceGapPoints += [decimal]3 }
+        }
+    }
+    $criticalityModifier = [decimal]0
+    if ($Completeness.Status -eq 'Complete' -and $failedRules.Count -gt 0 -and
+        $CriticalityModifiers.Contains([string]$Completeness.ServerId)) {
+        $criticalityModifier = [decimal]$CriticalityModifiers[[string]$Completeness.ServerId]
+    }
+    $score = $exceptionPoints + $evidenceGapPoints + $criticalityModifier
+    $hardTriggers = @($failedRules | Where-Object { [bool]$_.HardTrigger } | ForEach-Object RuleId | Sort-Object -Unique)
+    $onlyEvidenceGaps = $failedRules.Count -gt 0 -and
+        @($failedRules | Where-Object { [string]$_.EvidenceGap -eq 'None' }).Count -eq 0
+    # Evidence-quality rules measure coverage only; Healthy requires evaluated technical rules (Phase 0, R16-03/TA-01).
+    $evidenceComplete = [string]$Completeness.Status -eq 'Complete'
+    $technicalClasses = @('Documented', 'CustomerSla', 'EstateRelative')
+    $technicalRulesEvaluated = @($RuleResults | Where-Object {
+        [string]$_.RuleClass -cin $technicalClasses -and
+        ($null -eq $_.AssessmentStatus -or $_.AssessmentStatus -ceq 'Evaluated')
+    }).Count
+    $assessmentComplete = $evidenceComplete -and $technicalRulesEvaluated -gt 0 -and $missingRules.Count -eq 0
+    $status = if (-not $evidenceComplete) {
         'Incomplete'
     }
-    elseif ($highRisk) {
+    elseif ($hardTriggers.Count -gt 0 -or ($score -ge 12 -and -not $onlyEvidenceGaps)) {
         'DeepDive'
     }
-    elseif ($review) {
+    elseif ($score -ge 5 -or $onlyEvidenceGaps) {
         'Review'
+    }
+    elseif (-not $assessmentComplete) {
+        'Incomplete'
     }
     else {
         'Healthy'
     }
-    $score = if ($status -eq 'Incomplete') {
+    $publishedScore = if ($status -eq 'Incomplete') {
         $null
     }
     else {
-        $penalty = ($failedRules | ForEach-Object { $scorePenalty[[string]$_.Severity] } | Measure-Object -Sum).Sum
-        [Math]::Max(0, 100 - [int]$penalty)
+        $score
     }
+    $reasonCodes = @($failedRules | ForEach-Object ReasonCode | Sort-Object -Unique)
+    if ($criticalityModifier -gt 0) {
+        $reasonCodes += 'Tier1CriticalityModifierApplied'
+    }
+    if ($evidenceComplete -and $technicalRulesEvaluated -eq 0) {
+        $reasonCodes += 'NoTechnicalRulesEvaluated'
+    }
+    if ($missingRules.Count -gt 0) {
+        $reasonCodes += 'TechnicalRuleEvidenceMissing'
+    }
+    $reasonCodes = @($reasonCodes | Sort-Object -Unique)
     [ordered]@{
         ServerId = [string]$Completeness.ServerId
         InstanceId = [string]$Completeness.InstanceId
         Status = $status
-        Score = $score
-        HardTriggers = @($failedRules | Where-Object { $severityRank[[string]$_.Severity] -ge 3 } | ForEach-Object RuleId)
+        AssessmentOutcome = $status
+        EvidenceComplete = $evidenceComplete
+        TechnicalRulesEvaluated = $technicalRulesEvaluated
+        AssessmentComplete = $assessmentComplete
+        Score = $publishedScore
+        HardTriggers = $hardTriggers
         RuleIds = @($failedRules | ForEach-Object RuleId | Sort-Object -Unique)
         EvidenceIds = @($Completeness.EvidenceIds)
-        ReasonCodes = @($failedRules | ForEach-Object ReasonCode | Sort-Object -Unique)
+        ReasonCodes = $reasonCodes
         Confidence = if ($status -eq 'Incomplete') { 'Low' } elseif ($failedRules.Count -gt 0) { 'Medium' } else { 'High' }
         Reviewer = $null
         Override = $null
@@ -307,7 +414,8 @@ function Read-SsasHealthVerifiedTriage {
         [Parameter(Mandatory)]
         [object] $Completeness,
         [Parameter(Mandatory)]
-        [object] $RuleResults
+        [object] $RuleResults,
+        [System.Collections.IDictionary] $CriticalityModifiers = @{}
     )
 
     $fullPath = Get-SsasHealthFullPath -Path $TriagePath
@@ -331,10 +439,11 @@ function Read-SsasHealthVerifiedTriage {
     $expectedDecisions = foreach ($server in @($Completeness.Servers | Sort-Object ServerId)) {
         Get-SsasHealthTriageDecision `
             -Completeness $server `
-            -RuleResults @($RuleResults.Results | Where-Object ServerId -eq $server.ServerId)
+            -RuleResults @($RuleResults.Results | Where-Object ServerId -eq $server.ServerId) `
+            -CriticalityModifiers $CriticalityModifiers
     }
     $expected = [ordered]@{
-        TriageSchemaVersion = '1.0.0'
+        TriageSchemaVersion = '1.3.0'
         RunId = [string]$Completeness.RunId
         Decisions = @($expectedDecisions)
     }

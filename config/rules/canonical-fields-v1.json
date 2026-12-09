@@ -1,0 +1,20 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Fields": [
+    { "Entity": "Server", "Path": "Attributes.ServerId", "ValueType": "String" },
+    { "Entity": "Platform", "Path": "Attributes.Platform", "ValueType": "String" },
+    { "Entity": "Model", "Path": "Attributes.CompatibilityLevel", "ValueType": "Number" },
+    { "Entity": "Model", "Path": "Attributes.DefaultMode", "ValueType": "String" },
+    { "Entity": "Configuration", "Path": "Attributes.ComputerSystem[0].NumberOfLogicalProcessors", "ValueType": "Number" },
+    { "Entity": "Configuration", "Path": "Attributes.OperatingSystem[0].TotalVisibleMemorySize", "ValueType": "Number" },
+    { "Entity": "Configuration", "Path": "Attributes.Volumes[0].FreeSpace", "ValueType": "Number" },
+    { "Entity": "Configuration", "Path": "Attributes.Volumes[0].Size", "ValueType": "Number" },
+    { "Entity": "Processing", "Path": "Attributes.DurationSeconds", "ValueType": "Number" },
+    { "Entity": "PerformanceSample", "Path": "Attributes.Value", "ValueType": "Number" },
+    { "Entity": "PerformanceSample", "Path": "Attributes.CounterId", "ValueType": "String" },
+    { "Entity": "AzureMetric", "Path": "Attributes.Value", "ValueType": "Number" },
+    { "Entity": "AzureMetric", "Path": "Attributes.MetricName", "ValueType": "String" },
+    { "Entity": "Session", "Path": "Attributes.Session_SPID", "ValueType": "String" },
+    { "Entity": "Command", "Path": "Attributes.Command_Elapsed_Time_ms", "ValueType": "Number" }
+  ]
+}

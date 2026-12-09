@@ -1,12 +1,22 @@
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "runtime": {
     "powershell": {
-      "minimumVersion": "7.2",
+      "minimumVersion": "7.4",
+      "recommendedVersion": "7.6",
       "maximumTestedVersion": "7.7"
     }
   },
   "assessmentDependencies": [],
+  "collectionDependencies": [
+    {
+      "name": "SqlServer",
+      "version": "22.4.5.1",
+      "command": "Invoke-ASCmd",
+      "packageUri": "https://www.powershellgallery.com/api/v2/package/SqlServer/22.4.5.1",
+      "packageSha512": "FC07531BCEECE44A5B7FFB29A8FD8D0B07A1A9F0EB0CB4535646FB0025A990B606954FC657AF8981C8B650B5B3226C4C79874EDC2802A3C05FE909BA9053E9B4"
+    }
+  ],
   "developmentDependencies": [
     {
       "name": "Pester",
@@ -19,5 +29,16 @@
       "purpose": "PowerShell static analysis"
     }
   ],
-  "adaptedMicrosoftAssets": []
+  "adaptedMicrosoftAssets": [
+    {
+      "name": "AsXEventSample",
+      "sourceUri": "https://github.com/microsoft/Analysis-Services/tree/39a0091711df3002bb1cfdefcba610b47f895bc2/AsXEventSample",
+      "commit": "39a0091711df3002bb1cfdefcba610b47f895bc2",
+      "license": "MIT",
+      "licenseUri": "https://github.com/microsoft/Analysis-Services/blob/39a0091711df3002bb1cfdefcba610b47f895bc2/LICENSE",
+      "copyright": "Copyright (c) 2016 Microsoft",
+      "disposition": "ReferenceOnly",
+      "adapted": false
+    }
+  ]
 }

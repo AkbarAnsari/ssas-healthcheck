@@ -5,12 +5,14 @@ function Get-SsasHealthAzureVMEvidence {
 
     .DESCRIPTION
     Requires a scoped in-memory Azure management-plane token, explicit approval,
-    and ShouldProcess. It reads one inventory-bound VM and a fixed metric
-    allowlist. Requests have a fixed timeout, cancellation is observed between
-    requests, and token values and response error messages are never persisted.
+    and ShouldProcess. It reads one inventory-bound VM, bounded network
+    interfaces and extensions, and a fixed metric allowlist. Requests have a
+    fixed timeout and shared budget, cancellation is observed between requests,
+    and tokens and response messages are never persisted.
 
     .OUTPUTS
-    PSCustomObject with VM/metric status, counts and bounded output size.
+    PSCustomObject with VM, metrics, disk, network and extension statuses,
+    counts and bounded output size.
 
     .NOTES
     Requires an existing matching AzureVM package inventory and explicit
@@ -27,6 +29,13 @@ function Get-SsasHealthAzureVMEvidence {
 
     .PARAMETER MetricsEndUtc
     End of the Azure Monitor metrics window. Defaults to the current UTC time.
+
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+    The resource ID and token are never recorded.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
 
     .EXAMPLE
     Get-SsasHealthAzureVMEvidence -ServerId SYN-AZURE-01 -InstanceId SYN-AZURE-01\TABULAR -RunId azure-001 -ResourceId $resourceId -OutputRoot .\EvidencePack -AccessToken $token -ApproveAzureRead -WhatIf
@@ -53,8 +62,23 @@ function Get-SsasHealthAzureVMEvidence {
         [switch] $ApproveAzureRead,
         [DateTimeOffset] $MetricsStartUtc = [DateTimeOffset]::UtcNow.AddHours(-1),
         [DateTimeOffset] $MetricsEndUtc = [DateTimeOffset]::UtcNow,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.AzureEvidence'
+        Name = 'Azure VM and Monitor evidence'
+        Placement = 'ServerCollection'
+        Mandatory = $false
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if (-not (Test-SsasHealthAzureVmResourceId -ResourceId $ResourceId)) {
@@ -111,6 +135,10 @@ function Get-SsasHealthAzureVMEvidence {
     $outputDirectory = Join-Path $root $relativeDirectory
     $vmOutputPath = Join-Path $outputDirectory 'vm-inventory.json'
     $metricsOutputPath = Join-Path $outputDirectory 'monitor-metrics.json'
+    $disksOutputPath = Join-Path $outputDirectory 'disks.json'
+    $networkOutputPath = Join-Path $outputDirectory 'network.json'
+    $extensionsOutputPath = Join-Path $outputDirectory 'extensions.json'
+    $azureOutputPaths = @($vmOutputPath, $metricsOutputPath, $disksOutputPath, $networkOutputPath, $extensionsOutputPath)
     $currentPath = $root
     foreach ($segment in @('runs', $RunId, $ServerId, 'azure')) {
         $currentPath = Join-Path $currentPath $segment
@@ -121,7 +149,7 @@ function Get-SsasHealthAzureVMEvidence {
             }
         }
     }
-    if ((Test-Path -LiteralPath $vmOutputPath) -or (Test-Path -LiteralPath $metricsOutputPath)) {
+    if (@($azureOutputPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
         throw [System.IO.IOException]::new('Azure evidence already exists for this server; refusing to overwrite it.')
     }
 
@@ -148,8 +176,10 @@ function Get-SsasHealthAzureVMEvidence {
     )
     $captureId = [guid]::NewGuid().ToString('N')
     $vmApiVersion = '2026-04-01'
+    $networkInterfaceApiVersion = '2026-03-01'
     $metricsApiVersion = '2023-10-01'
     $requestTimeoutSeconds = 30
+    $maximumRequestBudgetSeconds = 240
     $accessTokenPointer = [IntPtr]::Zero
     $accessTokenText = $null
     $headers = $null
@@ -157,6 +187,16 @@ function Get-SsasHealthAzureVMEvidence {
     $vmErrorCode = $null
     $metricResults = [System.Collections.Generic.List[object]]::new()
     $metricFailures = [System.Collections.Generic.List[object]]::new()
+    $diskResults = [System.Collections.Generic.List[object]]::new()
+    $networkResults = [System.Collections.Generic.List[object]]::new()
+    $networkFailures = [System.Collections.Generic.List[object]]::new()
+    $extensionResults = [System.Collections.Generic.List[object]]::new()
+    $diskStatus = 'Failed'
+    $diskErrorCode = $null
+    $networkStatus = 'Failed'
+    $networkErrorCode = $null
+    $extensionStatus = 'Failed'
+    $extensionErrorCode = $null
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $accessTokenPointer = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($AccessToken)
@@ -171,6 +211,8 @@ function Get-SsasHealthAzureVMEvidence {
         # Use the resource ID to scope and verify requests, but never include it in persisted evidence.
         $vmUri = "https://management.azure.com$ResourceId`?api-version=$vmApiVersion&%24expand=instanceView"
         $CancellationToken.ThrowIfCancellationRequested()
+        $vmStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.AzureEvidence.ReadVm' -Name 'Read VM inventory'
+        $vmError = $null
         try {
             $vmResponse = Invoke-RestMethod -Method Get -Uri $vmUri -Headers $headers -TimeoutSec $requestTimeoutSeconds -ErrorAction Stop
             if ([string]$vmResponse.id -ine $ResourceId) {
@@ -182,13 +224,298 @@ function Get-SsasHealthAzureVMEvidence {
                 throw
             }
             $vmErrorCode = $_.Exception.GetType().FullName
+            $vmError = $_
+        }
+        if ($vmError) {
+            Complete-SsasHealthExecutionOperation -Operation $vmStep -ErrorRecord $vmError
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $vmStep -Status Succeeded
         }
         $CancellationToken.ThrowIfCancellationRequested()
 
+        $diskStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation `
+            -OperationCode 'Collect.AzureEvidence.ProjectDisks' -Name 'Project VM disk configuration' -Mandatory $false
+        $diskError = $null
+        try {
+            if ($null -eq $vmResponse -or $null -eq $vmResponse.properties.storageProfile -or
+                $null -eq $vmResponse.properties.storageProfile.osDisk) {
+                throw [System.IO.InvalidDataException]::new('Azure VM response did not contain its OS disk profile.')
+            }
+            $storageProfile = $vmResponse.properties.storageProfile
+            $dataDisks = @($storageProfile.dataDisks)
+            if ($dataDisks.Count -gt 64) {
+                throw [System.IO.InvalidDataException]::new('Azure VM returned an excessive number of data disks.')
+            }
+            $sourceDisks = [System.Collections.Generic.List[object]]::new()
+            $sourceDisks.Add([pscustomobject]@{ Role = 'OperatingSystem'; Lun = $null; Source = $storageProfile.osDisk })
+            $seenLuns = [System.Collections.Generic.HashSet[int]]::new()
+            foreach ($dataDisk in $dataDisks) {
+                $lun = 0
+                if (-not [int]::TryParse([string]$dataDisk.lun, [ref]$lun) -or $lun -lt 0 -or $lun -gt 63 -or
+                    -not $seenLuns.Add($lun)) {
+                    throw [System.IO.InvalidDataException]::new('Azure VM returned an invalid or duplicate data disk LUN.')
+                }
+                $sourceDisks.Add([pscustomobject]@{ Role = 'Data'; Lun = $lun; Source = $dataDisk })
+            }
+            if ($sourceDisks.Count -gt 65) {
+                throw [System.IO.InvalidDataException]::new('Azure VM returned an excessive number of disks.')
+            }
+            $diskIndex = 0
+            foreach ($disk in $sourceDisks) {
+                $diskIndex++
+                $diskSize = $null
+                if ($null -ne $disk.Source.diskSizeGB) {
+                    $parsedDiskSize = 0
+                    if (-not [int]::TryParse([string]$disk.Source.diskSizeGB, [ref]$parsedDiskSize) -or
+                        $parsedDiskSize -lt 1 -or $parsedDiskSize -gt 65536) {
+                        throw [System.IO.InvalidDataException]::new('Azure VM returned an invalid disk size.')
+                    }
+                    $diskSize = $parsedDiskSize
+                }
+                $caching = if ([string]$disk.Source.caching -in @('None', 'ReadOnly', 'ReadWrite')) {
+                    [string]$disk.Source.caching
+                }
+                else {
+                    $null
+                }
+                $storageAccountType = [string]$disk.Source.managedDisk.storageAccountType
+                if ($storageAccountType -notin @(
+                        'Standard_LRS', 'StandardSSD_LRS', 'Premium_LRS', 'UltraSSD_LRS',
+                        'Premium_ZRS', 'StandardSSD_ZRS', 'PremiumV2_LRS'
+                    )) {
+                    $storageAccountType = $null
+                }
+                $diffDiskOption = [string]$disk.Source.diffDiskSettings.option
+                if ($diffDiskOption -notin @('Local', 'None')) {
+                    $diffDiskOption = $null
+                }
+                $writeAcceleratorEnabled = $null
+                if ($null -ne $disk.Source.writeAcceleratorEnabled) {
+                    $writeAcceleratorEnabled = [bool]$disk.Source.writeAcceleratorEnabled
+                }
+                $diskResults.Add([ordered]@{
+                    DiskAlias = 'disk-{0:D3}' -f $diskIndex
+                    Role = [string]$disk.Role
+                    Lun = $disk.Lun
+                    Caching = $caching
+                    DiskSizeGB = $diskSize
+                    ManagedDisk = ($null -ne $disk.Source.managedDisk)
+                    StorageAccountType = $storageAccountType
+                    WriteAcceleratorEnabled = $writeAcceleratorEnabled
+                    DiffDiskOption = $diffDiskOption
+                })
+            }
+            $diskStatus = 'Succeeded'
+        }
+        catch {
+            $diskError = $_
+            $diskErrorCode = $_.Exception.GetType().FullName
+            $diskResults.Clear()
+        }
+        if ($diskError) {
+            Complete-SsasHealthExecutionOperation -Operation $diskStep -ErrorRecord $diskError
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $diskStep -Status Succeeded
+        }
+
+        $networkStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation `
+            -OperationCode 'Collect.AzureEvidence.ReadNetwork' -Name 'Read VM network interfaces' -Mandatory $false
+        $networkReferences = @()
+        if ($null -ne $vmResponse) {
+            $networkReferences = @($vmResponse.properties.networkProfile.networkInterfaces)
+        }
+        if ($networkReferences.Count -gt 16) {
+            $networkErrorCode = 'TooManyNetworkInterfaces'
+        }
+        elseif ($networkReferences.Count -eq 0) {
+            $networkErrorCode = if ($vmErrorCode) { $vmErrorCode } else { 'NoNetworkInterfacesReturned' }
+        }
+        else {
+            for ($interfaceIndex = 0; $interfaceIndex -lt $networkReferences.Count; $interfaceIndex++) {
+                $CancellationToken.ThrowIfCancellationRequested()
+                $interfaceAlias = 'nic-{0:D3}' -f ($interfaceIndex + 1)
+                $networkReference = $networkReferences[$interfaceIndex]
+                $interfaceStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation `
+                    -OperationCode 'Collect.AzureEvidence.ReadNetworkInterface' -Name "Read network interface $interfaceAlias" -Mandatory $false
+                $interfaceError = $null
+                try {
+                    $networkResourceId = [string]$networkReference.id
+                    if (-not (Test-SsasHealthAzureNetworkInterfaceResourceId -ResourceId $networkResourceId -ParentVmResourceId $ResourceId)) {
+                        throw [System.IO.InvalidDataException]::new('Azure VM returned an invalid network interface reference.')
+                    }
+                    $remainingSeconds = $maximumRequestBudgetSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
+                    if ($remainingSeconds -le 0) {
+                        throw [System.TimeoutException]::new('Azure request budget was exhausted.')
+                    }
+                    $CancellationToken.ThrowIfCancellationRequested()
+                    $networkUri = "https://management.azure.com$networkResourceId`?api-version=$networkInterfaceApiVersion"
+                    $networkResponse = Invoke-RestMethod -Method Get -Uri $networkUri -Headers $headers `
+                        -TimeoutSec ([Math]::Min($requestTimeoutSeconds, $remainingSeconds)) -ErrorAction Stop
+                    if ($null -eq $networkResponse -or [string]$networkResponse.id -ine $networkResourceId) {
+                        throw [System.IO.InvalidDataException]::new('Azure network interface response did not match its VM reference.')
+                    }
+                    if ($null -eq $networkResponse.properties -or
+                        $null -eq $networkResponse.properties.PSObject.Properties['ipConfigurations']) {
+                        throw [System.IO.InvalidDataException]::new('Azure network interface response omitted its IP configuration collection.')
+                    }
+                    $ipConfigurations = @($networkResponse.properties.ipConfigurations)
+                    if ($ipConfigurations.Count -gt 256) {
+                        throw [System.IO.InvalidDataException]::new('Azure network interface returned an excessive number of IP configurations.')
+                    }
+                    $subnetConfigured = $false
+                    $publicIpConfigured = $false
+                    foreach ($ipConfiguration in $ipConfigurations) {
+                        if (-not [string]::IsNullOrWhiteSpace([string]$ipConfiguration.properties.subnet.id)) {
+                            $subnetConfigured = $true
+                        }
+                        if (-not [string]::IsNullOrWhiteSpace([string]$ipConfiguration.properties.publicIPAddress.id)) {
+                            $publicIpConfigured = $true
+                        }
+                    }
+                    $primary = $null
+                    if ($null -ne $networkReference.properties.primary) {
+                        $primary = [bool]$networkReference.properties.primary
+                    }
+                    $acceleratedNetworkingEnabled = $null
+                    if ($null -ne $networkResponse.properties.enableAcceleratedNetworking) {
+                        $acceleratedNetworkingEnabled = [bool]$networkResponse.properties.enableAcceleratedNetworking
+                    }
+                    $ipForwardingEnabled = $null
+                    if ($null -ne $networkResponse.properties.enableIPForwarding) {
+                        $ipForwardingEnabled = [bool]$networkResponse.properties.enableIPForwarding
+                    }
+                    $networkResults.Add([ordered]@{
+                        InterfaceAlias = $interfaceAlias
+                        Primary = $primary
+                        AcceleratedNetworkingEnabled = $acceleratedNetworkingEnabled
+                        IpForwardingEnabled = $ipForwardingEnabled
+                        SubnetConfigured = $subnetConfigured
+                        PublicIpConfigured = $publicIpConfigured
+                        NetworkSecurityGroupConfigured = -not [string]::IsNullOrWhiteSpace(
+                            [string]$networkResponse.properties.networkSecurityGroup.id
+                        )
+                        Status = 'Succeeded'
+                    })
+                }
+                catch {
+                    $interfaceError = $_
+                    $networkFailures.Add([ordered]@{
+                        InterfaceAlias = $interfaceAlias
+                        ErrorCode = $_.Exception.GetType().FullName
+                    })
+                }
+                finally {
+                    if ($interfaceError) {
+                        Complete-SsasHealthExecutionOperation -Operation $interfaceStep -ErrorRecord $interfaceError
+                    }
+                    else {
+                        Complete-SsasHealthExecutionOperation -Operation $interfaceStep -Status Succeeded
+                    }
+                }
+            }
+            if ($networkFailures.Count -eq 0) {
+                $networkStatus = 'Succeeded'
+            }
+            elseif ($networkResults.Count -gt 0) {
+                $networkStatus = 'Partial'
+            }
+            else {
+                $networkStatus = 'Failed'
+                $networkErrorCode = 'AllNetworkInterfacesFailed'
+            }
+        }
+        if ($networkReferences.Count -eq 0 -or $networkStatus -eq 'Failed') {
+            Complete-SsasHealthExecutionOperation -Operation $networkStep -Status Failed -StatusReasonCode $networkErrorCode
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $networkStep -Status $networkStatus
+        }
+
+        $extensionsStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation `
+            -OperationCode 'Collect.AzureEvidence.ReadExtensions' -Name 'Read VM extensions' -Mandatory $false
+        $extensionsError = $null
+        try {
+            $remainingSeconds = $maximumRequestBudgetSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
+            if ($remainingSeconds -le 0) {
+                throw [System.TimeoutException]::new('Azure request budget was exhausted.')
+            }
+            $CancellationToken.ThrowIfCancellationRequested()
+            $extensionsUri = "https://management.azure.com$ResourceId/extensions?api-version=$vmApiVersion"
+            $extensionsResponse = Invoke-RestMethod -Method Get -Uri $extensionsUri -Headers $headers `
+                -TimeoutSec ([Math]::Min($requestTimeoutSeconds, $remainingSeconds)) -ErrorAction Stop
+            $extensionValuesProperty = if ($null -ne $extensionsResponse) {
+                $extensionsResponse.PSObject.Properties['value']
+            }
+            if ($null -eq $extensionsResponse -or $null -eq $extensionValuesProperty -or
+                $extensionValuesProperty.Value -isnot [System.Array] -or
+                -not [string]::IsNullOrWhiteSpace([string]$extensionsResponse.nextLink)) {
+                throw [System.IO.InvalidDataException]::new('Azure VM extensions response was incomplete or paginated.')
+            }
+            $rawExtensions = @($extensionsResponse.value)
+            if ($rawExtensions.Count -gt 64) {
+                throw [System.IO.InvalidDataException]::new('Azure VM returned an excessive number of extensions.')
+            }
+            $extensionIndex = 0
+            foreach ($extension in $rawExtensions) {
+                if ($null -eq $extension -or $null -eq $extension.properties) {
+                    throw [System.IO.InvalidDataException]::new('Azure VM extensions response contained an incomplete item.')
+                }
+                $extensionIndex++
+                $extensionProperties = $extension.properties
+                $publisher = [string]$extensionProperties.publisher
+                if ($publisher -notmatch '^[A-Za-z0-9._-]{1,128}$') { $publisher = $null }
+                $extensionType = [string]$extensionProperties.type
+                if ($extensionType -notmatch '^[A-Za-z0-9._-]{1,128}$') { $extensionType = $null }
+                $version = [string]$extensionProperties.typeHandlerVersion
+                if ($version -notmatch '^[A-Za-z0-9._+-]{1,64}$') { $version = $null }
+                $provisioningStateValue = [string]$extensionProperties.provisioningState
+                if ($provisioningStateValue -notmatch '^[A-Za-z0-9._-]{1,64}$') { $provisioningStateValue = $null }
+                $autoUpgradeMinorVersion = $null
+                if ($null -ne $extensionProperties.autoUpgradeMinorVersion) {
+                    $autoUpgradeMinorVersion = [bool]$extensionProperties.autoUpgradeMinorVersion
+                }
+                $enableAutomaticUpgrade = $null
+                if ($null -ne $extensionProperties.enableAutomaticUpgrade) {
+                    $enableAutomaticUpgrade = [bool]$extensionProperties.enableAutomaticUpgrade
+                }
+                $extensionResults.Add([ordered]@{
+                    ExtensionAlias = 'extension-{0:D3}' -f $extensionIndex
+                    Publisher = $publisher
+                    Type = $extensionType
+                    Version = $version
+                    AutoUpgradeMinorVersion = $autoUpgradeMinorVersion
+                    EnableAutomaticUpgrade = $enableAutomaticUpgrade
+                    ProvisioningState = $provisioningStateValue
+                })
+            }
+            $extensionStatus = 'Succeeded'
+        }
+        catch {
+            $extensionsError = $_
+            $extensionErrorCode = $_.Exception.GetType().FullName
+            $extensionResults.Clear()
+        }
+        if ($extensionsError) {
+            Complete-SsasHealthExecutionOperation -Operation $extensionsStep -ErrorRecord $extensionsError
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $extensionsStep -Status Succeeded
+        }
+        $CancellationToken.ThrowIfCancellationRequested()
+
+        $completedMetrics = 0
         foreach ($metric in $metricCatalog) {
             $CancellationToken.ThrowIfCancellationRequested()
-            $remainingSeconds = 240 - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
+            Write-SsasHealthExecutionProgress -Operation $operation -Completed $completedMetrics -Total $metricCatalog.Count -Unit Metrics
+            $completedMetrics++
+            $metricStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.AzureEvidence.ReadMetric' `
+                -Name "Read metric $([string]$metric.Name)" -Mandatory $false
+            $metricError = $null
+            $remainingSeconds = $maximumRequestBudgetSeconds - [int][Math]::Ceiling($clock.Elapsed.TotalSeconds)
             if ($remainingSeconds -le 0) {
+                Complete-SsasHealthExecutionOperation -Operation $metricStep -Status Failed
                 $metricFailures.Add([ordered]@{
                     MetricName = [string]$metric.Name
                     ErrorCode = [System.TimeoutException]::new().GetType().FullName
@@ -288,12 +615,22 @@ function Get-SsasHealthAzureVMEvidence {
             }
             catch {
                 $metricErrorCode = $_.Exception.GetType().FullName
+                $metricError = $_
                 $metricSamples.Clear()
                 $metricUnit = $null
                 $metricFailures.Add([ordered]@{
                     MetricName = [string]$metric.Name
                     ErrorCode = $metricErrorCode
                 })
+            }
+            if ($metricError) {
+                Complete-SsasHealthExecutionOperation -Operation $metricStep -ErrorRecord $metricError
+            }
+            elseif ($metricStatus -eq 'NotAvailable') {
+                Complete-SsasHealthExecutionOperation -Operation $metricStep -Status NotApplicable -StatusReasonCode MetricNotAvailable
+            }
+            else {
+                Complete-SsasHealthExecutionOperation -Operation $metricStep -Status $metricStatus
             }
             $CancellationToken.ThrowIfCancellationRequested()
             $metricResults.Add([ordered]@{
@@ -304,6 +641,7 @@ function Get-SsasHealthAzureVMEvidence {
                 Samples = @($metricSamples.ToArray())
             })
         }
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $completedMetrics -Total $metricCatalog.Count -Unit Metrics -Force
     }
     finally {
         $clock.Stop()
@@ -402,21 +740,76 @@ function Get-SsasHealthAzureVMEvidence {
         Metrics = @($metricResults.ToArray())
         Failures = @($metricFailures.ToArray())
     }
-    $vmJson = ConvertTo-Json -InputObject $vmEvidence -Depth 100
-    $metricsJson = ConvertTo-Json -InputObject $metricsEvidence -Depth 100
-    $outputBytes = [System.Text.Encoding]::UTF8.GetByteCount($vmJson) + [System.Text.Encoding]::UTF8.GetByteCount($metricsJson)
+    $disksEvidence = [ordered]@{
+        SchemaVersion = '1.0.0'
+        RunId = $RunId
+        ServerId = $ServerId
+        InstanceId = $InstanceId
+        CollectionMode = 'Direct'
+        CaptureId = $captureId
+        EvidenceKind = 'azure'
+        CapturedAtUtc = $capturedAtUtc
+        Status = $diskStatus
+        Disks = @($diskResults.ToArray())
+        ErrorCode = $diskErrorCode
+    }
+    $networkEvidence = [ordered]@{
+        SchemaVersion = '1.0.0'
+        RunId = $RunId
+        ServerId = $ServerId
+        InstanceId = $InstanceId
+        CollectionMode = 'Direct'
+        CaptureId = $captureId
+        EvidenceKind = 'azure'
+        CapturedAtUtc = $capturedAtUtc
+        Status = $networkStatus
+        Interfaces = @($networkResults.ToArray())
+        Failures = @($networkFailures.ToArray())
+        ErrorCode = $networkErrorCode
+    }
+    $extensionsEvidence = [ordered]@{
+        SchemaVersion = '1.0.0'
+        RunId = $RunId
+        ServerId = $ServerId
+        InstanceId = $InstanceId
+        CollectionMode = 'Direct'
+        CaptureId = $captureId
+        EvidenceKind = 'azure'
+        CapturedAtUtc = $capturedAtUtc
+        Status = $extensionStatus
+        Extensions = @($extensionResults.ToArray())
+        ErrorCode = $extensionErrorCode
+    }
+    $artifacts = @(
+        [pscustomobject]@{
+            Path = $vmOutputPath; FileName = 'vm-inventory.json'; SchemaName = 'azure-vm-evidence.schema.json'; Payload = $vmEvidence
+        },
+        [pscustomobject]@{
+            Path = $metricsOutputPath; FileName = 'monitor-metrics.json'; SchemaName = 'azure-monitor-metrics.schema.json'; Payload = $metricsEvidence
+        },
+        [pscustomobject]@{
+            Path = $disksOutputPath; FileName = 'disks.json'; SchemaName = 'azure-disks.schema.json'; Payload = $disksEvidence
+        },
+        [pscustomobject]@{
+            Path = $networkOutputPath; FileName = 'network.json'; SchemaName = 'azure-network.schema.json'; Payload = $networkEvidence
+        },
+        [pscustomobject]@{
+            Path = $extensionsOutputPath; FileName = 'extensions.json'; SchemaName = 'azure-extensions.schema.json'; Payload = $extensionsEvidence
+        }
+    )
+    $outputBytes = 0
+    foreach ($artifact in $artifacts) {
+        $artifact | Add-Member -NotePropertyName Json -NotePropertyValue (ConvertTo-Json -InputObject $artifact.Payload -Depth 100)
+        $outputBytes += [System.Text.Encoding]::UTF8.GetByteCount([string]$artifact.Json)
+        $schemaPath = Join-Path $PSScriptRoot "../../../schemas/raw/$($artifact.SchemaName)"
+        if (-not (Test-Json -Json $artifact.Json -SchemaFile $schemaPath -ErrorAction Stop)) {
+            throw [System.IO.InvalidDataException]::new("Azure $($artifact.FileName) evidence does not match its schema.")
+        }
+    }
     if ($outputBytes -gt 8388608) {
         throw [System.IO.InvalidDataException]::new('Azure evidence exceeds the 8 MiB output limit.')
     }
-    $vmSchemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/azure-vm-evidence.schema.json'
-    $metricsSchemaPath = Join-Path $PSScriptRoot '../../../schemas/raw/azure-monitor-metrics.schema.json'
-    if (-not (Test-Json -Json $vmJson -SchemaFile $vmSchemaPath -ErrorAction Stop) -or
-        -not (Test-Json -Json $metricsJson -SchemaFile $metricsSchemaPath -ErrorAction Stop)) {
-        throw [System.IO.InvalidDataException]::new('Azure evidence does not match its schema.')
-    }
-
-    $temporaryVmPath = Join-Path $outputDirectory ".$captureId.vm.tmp"
-    $temporaryMetricsPath = Join-Path $outputDirectory ".$captureId.metrics.tmp"
+    $temporaryPaths = [System.Collections.Generic.List[string]]::new()
     $publishedPaths = [System.Collections.Generic.List[string]]::new()
     $null = New-Item -ItemType Directory -Path $outputDirectory -Force -ErrorAction Stop
     try {
@@ -428,15 +821,18 @@ function Get-SsasHealthAzureVMEvidence {
                 throw [System.IO.InvalidDataException]::new('Azure output path contains a non-directory or reparse point.')
             }
         }
-        if ((Test-Path -LiteralPath $vmOutputPath) -or (Test-Path -LiteralPath $metricsOutputPath)) {
+        if (@($artifacts | Where-Object { Test-Path -LiteralPath $_.Path }).Count -gt 0) {
             throw [System.IO.IOException]::new('Azure evidence already exists for this server; refusing to overwrite it.')
         }
-        [System.IO.File]::WriteAllText($temporaryVmPath, $vmJson, [System.Text.UTF8Encoding]::new($false))
-        [System.IO.File]::WriteAllText($temporaryMetricsPath, $metricsJson, [System.Text.UTF8Encoding]::new($false))
-        [System.IO.File]::Move($temporaryVmPath, $vmOutputPath)
-        $publishedPaths.Add($vmOutputPath)
-        [System.IO.File]::Move($temporaryMetricsPath, $metricsOutputPath)
-        $publishedPaths.Add($metricsOutputPath)
+        foreach ($artifact in $artifacts) {
+            $temporaryPath = Join-Path $outputDirectory ".$captureId.$($artifact.FileName).tmp"
+            $temporaryPaths.Add($temporaryPath)
+            [System.IO.File]::WriteAllText($temporaryPath, [string]$artifact.Json, [System.Text.UTF8Encoding]::new($false))
+        }
+        for ($artifactIndex = 0; $artifactIndex -lt $artifacts.Count; $artifactIndex++) {
+            [System.IO.File]::Move($temporaryPaths[$artifactIndex], $artifacts[$artifactIndex].Path)
+            $publishedPaths.Add($artifacts[$artifactIndex].Path)
+        }
     }
     catch {
         foreach ($publishedPath in $publishedPaths) {
@@ -445,21 +841,31 @@ function Get-SsasHealthAzureVMEvidence {
         throw
     }
     finally {
-        foreach ($temporaryPath in @($temporaryVmPath, $temporaryMetricsPath)) {
+        foreach ($temporaryPath in $temporaryPaths) {
             if (Test-Path -LiteralPath $temporaryPath -PathType Leaf) {
                 Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction Stop
             }
         }
     }
 
-    $overallStatus = if ($vmStatus -eq 'Succeeded' -and $metricsStatus -eq 'Succeeded') {
+    $resourceStatuses = @($vmStatus, $metricsStatus, $diskStatus, $networkStatus, $extensionStatus)
+    $overallStatus = if (@($resourceStatuses | Where-Object { $_ -ne 'Succeeded' }).Count -eq 0) {
         'Succeeded'
     }
-    elseif ($vmStatus -eq 'Failed' -and $metricsStatus -eq 'Failed') {
+    elseif (@($resourceStatuses | Where-Object { $_ -ne 'Failed' }).Count -eq 0) {
         'Failed'
     }
     else {
         'Partial'
+    }
+    $networkFailureCount = if ($networkStatus -eq 'Succeeded') {
+        0
+    }
+    elseif ($networkFailures.Count -gt 0) {
+        $networkFailures.Count
+    }
+    else {
+        1
     }
     [pscustomobject]@{
         CollectorName = 'Get-SsasHealthAzureVMEvidence'
@@ -470,8 +876,15 @@ function Get-SsasHealthAzureVMEvidence {
         Status = $overallStatus
         VmStatus = $vmStatus
         MetricsStatus = $metricsStatus
+        DiskStatus = $diskStatus
+        NetworkStatus = $networkStatus
+        ExtensionStatus = $extensionStatus
         MetricCount = $metricCatalog.Count
-        FailureCount = $metricFailures.Count + [int]($vmStatus -eq 'Failed')
+        DiskCount = $diskResults.Count
+        NetworkInterfaceCount = $networkResults.Count
+        ExtensionCount = $extensionResults.Count
+        FailureCount = $metricFailures.Count + [int]($vmStatus -eq 'Failed') +
+            [int]($diskStatus -eq 'Failed') + $networkFailureCount + [int]($extensionStatus -eq 'Failed')
         OutputBytes = $outputBytes
     }
 }

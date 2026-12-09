@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/ssas-event-file-template.schema.json",
+  "title": "Non-deployable SSAS event_file candidate",
+  "description": "This catalog is planning data, not XMLA or evidence. It does not certify SSAS build support or that raw XEL excludes sensitive data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "TemplateVersion", "TemplateId", "Engine", "Target", "LiveEnabled", "StartupAllowed",
+    "CandidateTraceClasses", "ExplicitActions", "RawFieldSuppressionVerified", "ProjectedEvidenceFields",
+    "RawFilesInEvidence", "IngestionAllowed", "RequiredLimits", "LivePrerequisites"
+  ],
+  "properties": {
+    "TemplateVersion": { "const": "1.0.0" },
+    "TemplateId": { "const": "ssas-deep-dive-event-file" },
+    "Engine": { "const": "SSAS" },
+    "Target": { "const": "event_file" },
+    "LiveEnabled": { "const": false },
+    "StartupAllowed": { "const": false },
+    "CandidateTraceClasses": {
+      "description": "Documented Analysis Services trace display names and class IDs only, not assertions of build-specific Extended Event tokens.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["Command", "Query", "Resources", "Processing", "JobGraph", "Errors", "Locks"],
+      "properties": {
+        "Command": { "const": { "Command Begin": 15, "Command End": 16 } },
+        "Query": { "const": { "Query Begin": 9, "Query End": 10 } },
+        "Resources": { "const": { "Resource Usage": 84 } },
+        "Processing": { "const": { "Progress Report Begin": 5, "Progress Report End": 6, "Progress Report Current": 7, "Progress Report Error": 8 } },
+        "JobGraph": { "const": { "Job Graph": 134 } },
+        "Errors": { "const": { "Error": 17 } },
+        "Locks": { "const": { "Deadlock": 50, "Lock Timeout": 51, "Lock Acquired": 52, "Lock Released": 53, "Lock Waiting": 54 } }
+      }
+    },
+    "ExplicitActions": { "const": [] },
+    "RawFieldSuppressionVerified": { "const": false },
+    "ProjectedEvidenceFields": {
+      "description": "Maximum allowed projection for this candidate; it is not a filter on raw XEL. The projection is not implemented.",
+      "const": ["EventName", "EventTimeUtc"]
+    },
+    "RawFilesInEvidence": { "const": false },
+    "IngestionAllowed": { "const": false },
+    "RequiredLimits": {
+      "description": "Acceptance limits, not verified server parameters. Include the active file and all rollover files and enforce independently of engine defaults.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["MaximumDurationSeconds", "MaximumBytesPerFile", "MaximumRetainedFilesIncludingActive", "MaximumTotalRetainedBytes"],
+      "properties": {
+        "MaximumDurationSeconds": { "type": "integer", "const": 300 },
+        "MaximumBytesPerFile": { "type": "integer", "const": 8388608 },
+        "MaximumRetainedFilesIncludingActive": { "type": "integer", "const": 3 },
+        "MaximumTotalRetainedBytes": { "type": "integer", "const": 25165824 }
+      }
+    },
+    "LivePrerequisites": {
+      "const": [
+        "VerifyBuildSpecificEventNamesAndImplicitFields",
+        "VerifyNativeRolloverAndEnforceStorageCaps",
+        "ApproveServerSideIsolationAclAndRetention",
+        "VerifyOwnedTraceCleanupAndTimeoutRecovery"
+      ]
+    }
+  }
+}

@@ -29,7 +29,7 @@ function Invoke-SsasHealthDirectBaseline {
     Stable SSAS instance identifier for the server.
 
     .PARAMETER Platform
-    Inventory platform, either OnPremises or AzureVM.
+    Inventory platform: OnPremises, AzureVM, or AzureAnalysisServices.
 
     .PARAMETER RunId
     Safe identifier for this collection run.
@@ -51,6 +51,18 @@ function Invoke-SsasHealthDirectBaseline {
 
     .PARAMETER SqlAgentCredential
     Optional in-memory credential for SQL Agent evidence collection.
+
+    .PARAMETER SqlAgentTimeZoneId
+    Optional time-zone ID for the SQL Agent endpoint; required to normalize history timestamps to UTC.
+
+    .PARAMETER SqlAgentHistoryStartDate
+    Optional inclusive SQL Server-local history start date in yyyy-MM-dd format.
+
+    .PARAMETER SqlAgentHistoryEndDate
+    Optional inclusive SQL Server-local history end date; supply with the start date.
+
+    .PARAMETER SqlAgentHistoryMaximumRows
+    Maximum SQL Agent history rows persisted for this server, from 1 through 10000.
 
     .PARAMETER ApproveDeepDivePerfMon
     Explicitly opts into the bounded five-minute maximum Deep Dive PerfMon capture.
@@ -94,6 +106,13 @@ function Invoke-SsasHealthDirectBaseline {
     .PARAMETER CancellationToken
     Optional token observed between synchronous counter reads and interval waits.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside PackageRoot that receives execution.json and
+    execution-events.jsonl. These files name the real server, so they are never part of the package.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent workflow; omit when invoking the command directly.
+
     .EXAMPLE
     Invoke-SsasHealthDirectBaseline -Server 'approved-host\TABULAR' -ComputerName 'approved-host' -ServerId 'HOST-01' -InstanceId 'HOST-01\TABULAR' -Platform OnPremises -RunId assessment-001 -PackageRoot .\out\assessment-001 -RulesPath .\config\rules\baseline.json -WhatIf
 
@@ -115,7 +134,7 @@ function Invoke-SsasHealthDirectBaseline {
         [ValidateNotNullOrEmpty()]
         [string] $InstanceId,
         [Parameter(Mandatory)]
-        [ValidateSet('OnPremises', 'AzureVM')]
+        [ValidateSet('OnPremises', 'AzureVM', 'AzureAnalysisServices')]
         [string] $Platform,
         [Parameter(Mandatory)]
         [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')]
@@ -131,6 +150,14 @@ function Invoke-SsasHealthDirectBaseline {
         [ValidateNotNullOrEmpty()]
         [string] $SqlAgentServer,
         [System.Management.Automation.PSCredential] $SqlAgentCredential,
+        [AllowNull()]
+        [string] $SqlAgentTimeZoneId,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryStartDate,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $SqlAgentHistoryEndDate,
+        [ValidateRange(1, 10000)]
+        [int] $SqlAgentHistoryMaximumRows = 5000,
         [switch] $ApproveDeepDivePerfMon,
         [ValidateRange(2, 300)]
         [int] $DeepDiveDurationSeconds = 30,
@@ -148,12 +175,36 @@ function Invoke-SsasHealthDirectBaseline {
         [System.Security.SecureString] $AzureAccessToken,
         [DateTimeOffset] $AzureMetricsStartUtc = [DateTimeOffset]::UtcNow.AddHours(-1),
         [DateTimeOffset] $AzureMetricsEndUtc = [DateTimeOffset]::UtcNow,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Workflow.Direct'
+        Name = 'Direct assessment workflow'
+        NodeType = 'Workflow'
+        WorkflowType = 'Direct'
+        IgnoreResultStatus = $true
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'PackageRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     if ($PSBoundParameters.ContainsKey('SqlAgentCredential') -and -not $PSBoundParameters.ContainsKey('SqlAgentServer')) {
         throw [System.ArgumentException]::new('SqlAgentCredential requires an explicit SqlAgentServer.')
     }
+    $null = Resolve-SsasHealthTimeZoneInfo -TimeZoneId $SqlAgentTimeZoneId
+    $historySettingsProvided = $PSBoundParameters.ContainsKey('SqlAgentHistoryStartDate') -or
+        $PSBoundParameters.ContainsKey('SqlAgentHistoryEndDate') -or
+        $PSBoundParameters.ContainsKey('SqlAgentHistoryMaximumRows') -or
+        $PSBoundParameters.ContainsKey('SqlAgentTimeZoneId')
+    if ($historySettingsProvided -and [string]::IsNullOrWhiteSpace($SqlAgentServer)) {
+        throw [System.ArgumentException]::new('SQL Agent history options require an explicit SqlAgentServer.')
+    }
+    $null = Resolve-SsasHealthSqlAgentHistoryWindow -StartDate $SqlAgentHistoryStartDate -EndDate $SqlAgentHistoryEndDate `
+        -MaximumRows $SqlAgentHistoryMaximumRows
     if ($DeepDiveDurationSeconds % $DeepDiveSampleIntervalSeconds -ne 0) {
         throw [System.ArgumentException]::new('DeepDiveDurationSeconds must be evenly divisible by DeepDiveSampleIntervalSeconds.')
     }
@@ -172,8 +223,12 @@ function Invoke-SsasHealthDirectBaseline {
     if (-not $ApproveAzureEvidence -and $PSBoundParameters.ContainsKey('AzureAccessToken')) {
         throw [System.ArgumentException]::new('AzureAccessToken requires explicit -ApproveAzureEvidence.')
     }
-    if ($Platform -ne 'AzureVM' -and -not [string]::IsNullOrWhiteSpace($AzureResourceId)) {
-        throw [System.ArgumentException]::new('AzureResourceId is only valid when Platform is AzureVM.')
+    if ($Platform -ceq 'OnPremises' -and -not [string]::IsNullOrWhiteSpace($AzureResourceId)) {
+        throw [System.ArgumentException]::new('AzureResourceId is only valid for Azure-backed platforms.')
+    }
+    if ($Platform -ceq 'AzureAnalysisServices' -and
+        ($ApproveDeepDivePerfMon -or $ApproveXEventCapture -or -not [string]::IsNullOrWhiteSpace($SqlAgentServer))) {
+        throw [ArgumentException]::new('Windows instrumentation and SQL Agent are NotApplicable for Azure Analysis Services.')
     }
 
     if (-not (Test-Path -LiteralPath $RulesPath -PathType Leaf)) {
@@ -220,37 +275,57 @@ function Invoke-SsasHealthDirectBaseline {
         CreatedAtUtc = [DateTime]::UtcNow.ToString('o')
     }) -Path (Join-Path $root 'package.json')
 
-    $collection = Invoke-SsasHealthDirectCollectorSet `
-        -Server $Server `
-        -ComputerName $ComputerName `
-        -ServerId $ServerId `
-        -InstanceId $packageInstanceId `
-        -Platform $Platform `
-        -RunId $RunId `
-        -OutputRoot $root `
-        -SSASCredential $SSASCredential `
-        -WindowsCredential $WindowsCredential `
-        -SqlAgentServer $SqlAgentServer `
-        -SqlAgentCredential $SqlAgentCredential `
-        -ApproveDeepDivePerfMon:$ApproveDeepDivePerfMon `
-        -DeepDiveDurationSeconds $DeepDiveDurationSeconds `
-        -DeepDiveSampleIntervalSeconds $DeepDiveSampleIntervalSeconds `
-        -DeepDiveMaximumOutputBytes $DeepDiveMaximumOutputBytes `
-        -ApproveXEventCapture:$ApproveXEventCapture `
-        -XEventDurationSeconds $XEventDurationSeconds `
-        -XEventSqlServerInstance $XEventSqlServerInstance `
-        -XEventSqlServerCredential $XEventSqlServerCredential `
-        -ApproveAzureEvidence:$ApproveAzureEvidence `
-        -AzureResourceId $AzureResourceId `
-        -AzureAccessToken $AzureAccessToken `
-        -AzureMetricsStartUtc $AzureMetricsStartUtc `
-        -AzureMetricsEndUtc $AzureMetricsEndUtc `
-        -CancellationToken $CancellationToken
+    $collectorSetParameters = @{
+        Server = $Server
+        ComputerName = $ComputerName
+        ServerId = $ServerId
+        InstanceId = $packageInstanceId
+        Platform = $Platform
+        RunId = $RunId
+        OutputRoot = $root
+        SSASCredential = $SSASCredential
+        WindowsCredential = $WindowsCredential
+        SqlAgentServer = $SqlAgentServer
+        SqlAgentCredential = $SqlAgentCredential
+        SqlAgentTimeZoneId = $SqlAgentTimeZoneId
+        SqlAgentHistoryMaximumRows = $SqlAgentHistoryMaximumRows
+        ApproveDeepDivePerfMon = $ApproveDeepDivePerfMon
+        DeepDiveDurationSeconds = $DeepDiveDurationSeconds
+        DeepDiveSampleIntervalSeconds = $DeepDiveSampleIntervalSeconds
+        DeepDiveMaximumOutputBytes = $DeepDiveMaximumOutputBytes
+        ApproveXEventCapture = $ApproveXEventCapture
+        XEventDurationSeconds = $XEventDurationSeconds
+        XEventSqlServerInstance = $XEventSqlServerInstance
+        XEventSqlServerCredential = $XEventSqlServerCredential
+        ApproveAzureEvidence = $ApproveAzureEvidence
+        AzureResourceId = $AzureResourceId
+        AzureAccessToken = $AzureAccessToken
+        AzureMetricsStartUtc = $AzureMetricsStartUtc
+        AzureMetricsEndUtc = $AzureMetricsEndUtc
+        CancellationToken = $CancellationToken
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SqlAgentHistoryStartDate)) {
+        $collectorSetParameters.SqlAgentHistoryStartDate = $SqlAgentHistoryStartDate
+        $collectorSetParameters.SqlAgentHistoryEndDate = $SqlAgentHistoryEndDate
+    }
+    $serverScope = Enter-SsasHealthExecutionOperation -TrackingScope $operation -NodeType ServerScope `
+        -OperationCode 'Server.Scope' -Name 'Server scope' -ServerId $ServerId -InstanceId $packageInstanceId `
+        -Target (ConvertTo-SsasHealthExecutionTarget -HostName $ComputerName -SsasInstance $Server -SqlInstance $SqlAgentServer)
+    if ($serverScope) {
+        $collectorSetParameters.TrackingScope = $serverScope
+    }
+    $collection = Invoke-SsasHealthDirectCollectorSet @collectorSetParameters
+    Complete-SsasHealthExecutionOperation -Operation $serverScope
     $collectorResults = $collection.Collectors
     $collectorRunStatus = $collection.Status
 
-    $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode Direct -Confirm:$false
-    $assessment = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath $RulesPath
+    $sealAction = Enter-SsasHealthExecutionOperation -TrackingScope $operation -NodeType Action `
+        -OperationCode 'Package.Seal' -Name 'Seal and verify evidence package'
+    $sealScope = if ($sealAction) { @{ TrackingScope = $sealAction } } else { @{} }
+    $manifest = New-SsasHealthEvidenceManifest -PackageRoot $root -RunId $RunId -CollectionMode Direct -Confirm:$false @sealScope
+    Complete-SsasHealthExecutionOperation -Operation $sealAction
+    $nested = if ($operation) { @{ TrackingScope = $operation } } else { @{} }
+    $assessment = Invoke-SsasHealthBaseline -PackageRoot $root -RulesPath $RulesPath @nested
     $status = if ($assessment.Completeness -eq 'Complete' -and $collectorRunStatus -eq 'Succeeded') {
         'Succeeded'
     }

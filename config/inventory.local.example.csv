@@ -1,0 +1,3 @@
+ServerId,InstanceId,Platform,HostName,SSASInstance
+SYN-LOCAL-A,instance-0001,OnPremises,synthetic-a.example.invalid,synthetic-a.example.invalid\TABULAR
+SYN-LOCAL-B,instance-0002,OnPremises,synthetic-b.example.invalid,synthetic-b.example.invalid\TABULAR

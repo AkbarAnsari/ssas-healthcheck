@@ -7,7 +7,7 @@
   "properties": {
     "CollectorName": { "const": "Get-SsasHealthWindowsHostEvidence" },
     "CollectorVersion": { "type": "string", "minLength": 1 },
-    "SchemaVersion": { "const": "1.1.0" },
+    "SchemaVersion": { "enum": ["1.1.0", "1.2.0"] },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
@@ -25,7 +25,9 @@
           "Status": { "enum": ["Succeeded", "Failed", "NotApplicable"] },
           "RecordCount": { "type": "integer", "minimum": 0 },
           "ErrorCode": { "type": ["string", "null"] },
-          "ErrorMessage": { "type": ["string", "null"] }
+          "ErrorMessage": { "type": ["string", "null"] },
+          "StatusReasonCode": { "type": ["string", "null"] },
+          "StatusReason": { "type": ["string", "null"] }
         },
         "additionalProperties": false
       }

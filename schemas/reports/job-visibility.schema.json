@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "GeneratedAtUtc", "JobId", "CorrelationId", "JobStatus", "AssessmentOutcome", "JobName", "JobType", "Workflows", "RetryHistory", "Failures", "Warnings", "Recovery"],
+  "additionalProperties": false,
+  "properties": {
+    "ReportSchemaVersion": { "const": "1.0.0" },
+    "GeneratedAtUtc": { "type": "string", "format": "date-time" },
+    "JobId": { "type": "string" },
+    "CorrelationId": { "type": "string", "format": "uuid" },
+    "JobStatus": { "type": "string" },
+    "AssessmentOutcome": { "type": ["string", "null"] },
+    "JobName": { "type": "string" },
+    "JobType": { "type": "string" },
+    "Workflows": { "type": "array" },
+    "RetryHistory": { "type": "array" },
+    "Failures": { "type": "array" },
+    "Warnings": { "type": "array" },
+    "Recovery": { "type": "array" }
+  }
+}

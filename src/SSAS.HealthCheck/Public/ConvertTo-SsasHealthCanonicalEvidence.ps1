@@ -17,6 +17,12 @@ function ConvertTo-SsasHealthCanonicalEvidence {
     .PARAMETER PackageRoot
     Root directory of a verified evidence package.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     ConvertTo-SsasHealthCanonicalEvidence -PackageRoot .\EvidencePack
     #>
@@ -24,16 +30,33 @@ function ConvertTo-SsasHealthCanonicalEvidence {
     param(
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string] $PackageRoot
+        [string] $PackageRoot,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
 
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Assess.Normalize'
+        Name = 'Normalize evidence'
+        EvidenceRootParameter = 'PackageRoot'
+        RunIdFromPackageParameter = 'PackageRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
+    $nested = if ($operation) { @{ TrackingScope = $operation } } else { @{} }
+
     $root = Get-SsasHealthFullPath -Path $PackageRoot
-    $null = Import-SsasHealthOfflineEvidence -PackageRoot $root
+    $null = Import-SsasHealthOfflineEvidence -PackageRoot $root @nested
     $manifest = Read-SsasHealthJson -Path (Join-Path $root 'manifest.json')
 
+    $parsedArtifacts = 0
+    $artifactTotal = @($manifest.Artifacts).Count
     $records = foreach ($artifact in @($manifest.Artifacts | Sort-Object RelativePath)) {
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $parsedArtifacts -Total $artifactTotal -Unit Artifacts
+        $parsedArtifacts++
         $path = Join-Path $root ([string]$artifact.RelativePath)
-        $parsed = Get-SsasHealthCanonicalArtifactPayload -Path $path -RelativePath ([string]$artifact.RelativePath)
+        $parsed = Get-SsasHealthCanonicalArtifactPayload -Path $path `
+            -RelativePath ([string]$artifact.RelativePath) -EvidenceId ([string]$artifact.EvidenceId)
 
         [ordered]@{
             EvidenceId       = [string]$artifact.EvidenceId
@@ -63,11 +86,26 @@ function ConvertTo-SsasHealthCanonicalEvidence {
         RunId         = [string]$manifest.RunId
         Evidence      = @($records)
     }
+    Write-SsasHealthExecutionProgress -Operation $operation -Completed $parsedArtifacts -Total $artifactTotal -Unit Artifacts -Force
     $outPath = Join-Path $root 'normalized/1.0.0/canonical-evidence.json'
     Write-SsasHealthJson -InputObject $canonical -Path $outPath
     $modelInventory = ConvertTo-SsasHealthModelInventory -RunId ([string]$manifest.RunId) -Evidence @($records)
     $modelInventoryPath = Join-Path $root 'normalized/1.0.0/model-inventory.json'
     Write-SsasHealthJson -InputObject $modelInventory -Path $modelInventoryPath
+    $processingHistory = ConvertTo-SsasHealthProcessingHistory -RunId ([string]$manifest.RunId) -Evidence @($records)
+    $processingHistoryPath = Join-Path $root 'normalized/1.0.0/processing-history.json'
+    Write-SsasHealthJson -InputObject $processingHistory -Path $processingHistoryPath
+    $processingHistorySchemaPath = Join-Path $PSScriptRoot '../../../schemas/canonical/processing-history.schema.json'
+    if (-not (Test-Json -LiteralPath $processingHistoryPath -SchemaFile $processingHistorySchemaPath -ErrorAction Stop)) {
+        throw [System.IO.InvalidDataException]::new('Processing history does not match its output schema.')
+    }
+    $entitySet = ConvertTo-SsasHealthCanonicalEntitySet -CanonicalEvidence $canonical -Manifest $manifest
+    $entitySetPath = Join-Path $root 'normalized/2.0.0/canonical-entities.json'
+    Write-SsasHealthJson -InputObject $entitySet -Path $entitySetPath
+    $entitySetSchema = Join-Path $PSScriptRoot '../../../schemas/canonical/canonical-entities-v2.schema.json'
+    if (-not (Test-Json -LiteralPath $entitySetPath -SchemaFile $entitySetSchema -ErrorAction Stop)) {
+        throw [IO.InvalidDataException]::new('Canonical entity set does not match its schema.')
+    }
     [pscustomobject]@{
         Status        = 'Succeeded'
         SchemaVersion = $canonical.SchemaVersion
@@ -75,5 +113,8 @@ function ConvertTo-SsasHealthCanonicalEvidence {
         EvidenceCount = @($records).Count
         OutputPath    = $outPath
         ModelInventoryPath = $modelInventoryPath
+        ProcessingHistoryPath = $processingHistoryPath
+        EntitySetPath = $entitySetPath
+        EntitySchemaVersion = $entitySet.SchemaVersion
     }
 }

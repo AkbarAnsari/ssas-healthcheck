@@ -457,21 +457,56 @@ function New-SsasHealthDeepDiveAnalysisReport {
         }
         $captureStartedAt = ConvertTo-SsasHealthDeepDiveTimestamp -Value ([string]$capture.StartedAtUtc) -FieldName 'StartedAtUtc'
         $captureEndedAt = ConvertTo-SsasHealthDeepDiveTimestamp -Value ([string]$capture.EndedAtUtc) -FieldName 'EndedAtUtc'
+        $collectionMethod = if ($capture.Contains('CollectionMethod') -and
+            -not [string]::IsNullOrWhiteSpace([string]$capture.CollectionMethod)) {
+            [string]$capture.CollectionMethod
+        }
+        else {
+            'Get-Counter'
+        }
+        if ($collectionMethod -notin @('Get-Counter', 'Logman')) {
+            throw [System.IO.InvalidDataException]::new("Deep Dive collection method is unsupported: $relativePath")
+        }
+        $expectedMaximumSampleRounds = if ($collectionMethod -ceq 'Logman') {
+            [int]($capture.RequestedDurationSeconds / $capture.SampleIntervalSeconds)
+        }
+        else {
+            [int]($capture.RequestedDurationSeconds / $capture.SampleIntervalSeconds) + 1
+        }
         if ($captureEndedAt -lt $captureStartedAt -or
             [int]$capture.RequestedDurationSeconds % [int]$capture.SampleIntervalSeconds -ne 0 -or
-            [int]$capture.MaximumSampleRounds -ne ([int]($capture.RequestedDurationSeconds / $capture.SampleIntervalSeconds) + 1) -or
+            [int]$capture.MaximumSampleRounds -ne $expectedMaximumSampleRounds -or
             [int]$capture.SampleRoundCount -gt [int]$capture.MaximumSampleRounds) {
             throw [System.IO.InvalidDataException]::new("Deep Dive capture has invalid duration or sample-round metadata: $relativePath")
         }
         $counterIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        $counterProfile = if ($capture.Contains('CounterProfile') -and
+            -not [string]::IsNullOrWhiteSpace([string]$capture.CounterProfile)) {
+            [string]$capture.CounterProfile
+        }
+        else {
+            'WindowsBaseline'
+        }
+        $profileCounters = if ($counterProfile -ceq 'WindowsBaseline') {
+            @($catalog.Counters | Where-Object { [string]$_.CounterGroup -ceq 'Windows' })
+        }
+        elseif ($counterProfile -ceq 'WindowsAndSSAS') {
+            @($catalog.Counters)
+        }
+        else {
+            throw [System.IO.InvalidDataException]::new("Deep Dive counter profile is unsupported: $relativePath")
+        }
         foreach ($counterEvidence in @($capture.Counters)) {
             if (-not $counterIds.Add([string]$counterEvidence.CounterId) -or
-                -not $catalogById.ContainsKey([string]$counterEvidence.CounterId)) {
+                -not $catalogById.ContainsKey([string]$counterEvidence.CounterId) -or
+                [string]$counterEvidence.CounterPath -cne [string]$catalogById[[string]$counterEvidence.CounterId].CounterPath -or
+                [string]$counterEvidence.Unit -cne [string]$catalogById[[string]$counterEvidence.CounterId].Unit) {
                 throw [System.IO.InvalidDataException]::new("Deep Dive capture contains an unknown or duplicate counter: $relativePath")
             }
         }
-        if ($counterIds.Count -ne $catalogById.Count) {
-            throw [System.IO.InvalidDataException]::new("Deep Dive capture does not contain the complete reviewed counter allowlist: $relativePath")
+        if ($counterIds.Count -ne $profileCounters.Count -or
+            @($profileCounters | Where-Object { -not $counterIds.Contains([string]$_.CounterId) }).Count -gt 0) {
+            throw [System.IO.InvalidDataException]::new("Deep Dive capture does not contain the complete reviewed counter profile: $relativePath")
         }
         foreach ($sample in @($capture.Samples)) {
             if (-not $counterIds.Contains([string]$sample.CounterId)) {
@@ -483,7 +518,7 @@ function New-SsasHealthDeepDiveAnalysisReport {
                 throw [System.IO.InvalidDataException]::new("Deep Dive failure references an unknown counter: $relativePath")
             }
         }
-        $counterSummaries = foreach ($counter in @($catalog.Counters)) {
+        $counterSummaries = foreach ($counter in $profileCounters) {
             Get-SsasHealthDeepDiveCounterSummary `
                 -Capture $capture `
                 -Counter $counter `

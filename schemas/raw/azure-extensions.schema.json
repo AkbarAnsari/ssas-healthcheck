@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/azure-extensions.schema.json",
+  "title": "Minimized Azure VM extension evidence",
+  "type": "object",
+  "required": [
+    "SchemaVersion",
+    "RunId",
+    "ServerId",
+    "InstanceId",
+    "CollectionMode",
+    "CaptureId",
+    "EvidenceKind",
+    "CapturedAtUtc",
+    "Status",
+    "Extensions",
+    "ErrorCode"
+  ],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "InstanceId": { "type": "string", "pattern": "^instance-[0-9]{4,6}$" },
+    "CollectionMode": { "enum": ["Direct", "OfflineExport"] },
+    "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "EvidenceKind": { "const": "azure" },
+    "CapturedAtUtc": { "type": "string", "format": "date-time" },
+    "Status": { "enum": ["Succeeded", "Failed"] },
+    "Extensions": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": [
+          "ExtensionAlias",
+          "Publisher",
+          "Type",
+          "Version",
+          "AutoUpgradeMinorVersion",
+          "EnableAutomaticUpgrade",
+          "ProvisioningState"
+        ],
+        "properties": {
+          "ExtensionAlias": { "type": "string", "pattern": "^extension-[0-9]{3}$" },
+          "Publisher": { "type": ["string", "null"], "maxLength": 128, "pattern": "^[A-Za-z0-9._-]+$" },
+          "Type": { "type": ["string", "null"], "maxLength": 128, "pattern": "^[A-Za-z0-9._-]+$" },
+          "Version": { "type": ["string", "null"], "maxLength": 64, "pattern": "^[A-Za-z0-9._+-]+$" },
+          "AutoUpgradeMinorVersion": { "type": ["boolean", "null"] },
+          "EnableAutomaticUpgrade": { "type": ["boolean", "null"] },
+          "ProvisioningState": { "type": ["string", "null"], "maxLength": 64, "pattern": "^[A-Za-z0-9._-]+$" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "ErrorCode": { "type": ["string", "null"], "maxLength": 256 }
+  },
+  "additionalProperties": false
+}

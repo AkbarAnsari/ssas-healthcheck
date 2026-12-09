@@ -4,9 +4,9 @@ function Get-SsasHealthSqlAgentEvidence {
     Collects a read-only SQL Agent inventory from a SQL Server msdb database.
 
     .DESCRIPTION
-    Runs three fixed SELECT queries for job metadata, schedules, and latest
-    job outcomes. It does not collect step commands, history messages, owner
-    identities, or credential material.
+    Runs fixed SELECT queries for job metadata, step subsystem, schedules, and
+    job outcomes/history. Step commands, history messages, owner identities,
+    and credential material are never collected.
 
     .OUTPUTS
     PSCustomObject with aggregate status and per-query outcomes.
@@ -33,6 +33,24 @@ function Get-SsasHealthSqlAgentEvidence {
     .PARAMETER Credential
     Optional in-memory PSCredential passed to Invoke-Sqlcmd.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+
+    .PARAMETER HistoryStartDate
+    Optional inclusive SQL Server-local date in yyyy-MM-dd format. Supply with HistoryEndDate.
+
+    .PARAMETER HistoryEndDate
+    Optional inclusive SQL Server-local date in yyyy-MM-dd format. Supply with HistoryStartDate.
+
+    .PARAMETER MaximumHistoryRows
+    Maximum history rows persisted. One extra row is queried to detect truncation.
+
+    .PARAMETER TimeZoneId
+    Optional time-zone ID for the SQL Agent server, used to normalize history timestamps to UTC.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Get-SsasHealthSqlAgentEvidence -SqlServerInstance 'approved-sql-host\ENGINE' -ServerId 'INVENTORY-ID' -InstanceId 'INVENTORY-ID\TABULAR' -RunId 'assessment-2026-01' -OutputRoot .\EvidencePack -WhatIf
     #>
@@ -53,8 +71,39 @@ function Get-SsasHealthSqlAgentEvidence {
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
         [string] $OutputRoot,
-        [System.Management.Automation.PSCredential] $Credential
+        [System.Management.Automation.PSCredential] $Credential,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $HistoryStartDate,
+        [ValidatePattern('^\d{4}-\d{2}-\d{2}$')]
+        [string] $HistoryEndDate,
+        [ValidateRange(1, 10000)]
+        [int] $MaximumHistoryRows = 5000,
+        [AllowNull()]
+        [string] $TimeZoneId,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.SqlAgent'
+        Name = 'SQL Agent collection'
+        Placement = 'ServerCollection'
+        Mandatory = $false
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+        TargetParameters = @{ SqlInstance = 'SqlServerInstance' }
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
+
+    $historyWindowContext = Resolve-SsasHealthSqlAgentHistoryWindow -StartDate $HistoryStartDate -EndDate $HistoryEndDate `
+        -MaximumRows $MaximumHistoryRows
+    $historyWindow = $historyWindowContext.Metadata
+    $MaximumHistoryRows = $historyWindowContext.MaximumRows
+    $null = Resolve-SsasHealthTimeZoneInfo -TimeZoneId $TimeZoneId
+    $historyWindow.TimeZoneId = if ([string]::IsNullOrWhiteSpace($TimeZoneId)) { $null } else { $TimeZoneId.Trim() }
 
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $catalogPath = Join-Path $PSScriptRoot '../../../queries/sql-agent/query-catalog.json'
@@ -120,7 +169,30 @@ OUTER APPLY (
 ) AS latest
 ORDER BY j.job_id;
 '@
+        steps = @'
+SELECT
+    CONVERT(nvarchar(36), s.job_id) AS JobId,
+    s.step_id AS StepId,
+    s.subsystem AS Subsystem
+FROM msdb.dbo.sysjobsteps AS s
+ORDER BY s.job_id, s.step_id;
+'@
     }
+    $historyQueryRowLimit = $MaximumHistoryRows + 1
+    $queryText.history = @"
+SELECT TOP ($historyQueryRowLimit)
+    CONVERT(nvarchar(36), h.job_id) AS JobId,
+    h.step_id AS StepId,
+    h.run_status AS RunStatus,
+    h.run_date AS RunDate,
+    h.run_time AS RunTime,
+    h.run_duration AS RunDuration,
+    h.retries_attempted AS RetriesAttempted,
+    h.instance_id AS InstanceId
+FROM msdb.dbo.sysjobhistory AS h
+WHERE $($historyWindowContext.DatePredicate)
+ORDER BY h.run_date DESC, h.run_time DESC, h.instance_id DESC;
+"@
     $outputRootFull = Get-SsasHealthFullPath -Path $OutputRoot
     $evidencePath = Join-Path $outputRootFull "runs/$RunId/$ServerId/jobs/sql-agent.json"
     if (-not $PSCmdlet.ShouldProcess($SqlServerInstance, "Collect read-only SQL Agent evidence for $ServerId")) {
@@ -141,13 +213,27 @@ ORDER BY j.job_id;
     $queryResults = [System.Collections.Generic.List[object]]::new()
     $data = @{
         jobs = @()
+        steps = @()
         schedules = @()
         'latest-history' = @()
+        history = @()
+    }
+    $historyTruncated = $false
+    $historyOutcomeMap = @{
+        0 = 'Failed'
+        1 = 'Succeeded'
+        2 = 'Retry'
+        3 = 'Cancelled'
+        4 = 'InProgress'
     }
     # Job IDs join the three query results in memory and are replaced by opaque aliases before persistence.
     $jobAliases = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($catalog.Queries)) {
         $queryId = [string]$entry.QueryId
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $queryResults.Count -Total @($catalog.Queries).Count -Unit Queries
+        $queryStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SqlAgent.Query' `
+            -Name "Collect query $(Get-SsasHealthExecutionSafeLabel -Text $queryId -Fallback 'catalog query')" -Mandatory ([bool]$entry.Required)
+        $queryError = $null
         $invokeParameters = @{
             ServerInstance = $SqlServerInstance
             Database = 'msdb'
@@ -197,6 +283,38 @@ ORDER BY j.job_id;
                             }
                         })
                 }
+                'steps' {
+                    $data.steps = @($rows | ForEach-Object {
+                            $jobId = [string]$_.JobId
+                            if (-not $jobAliases.ContainsKey($jobId)) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent step references an unrecognized job.')
+                            }
+                            $stepId = [int]$_.StepId
+                            if ($stepId -lt 1) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent step identifier is invalid.')
+                            }
+                            $stepProfile = switch -CaseSensitive ([string]$_.Subsystem) {
+                                'TSQL' { @{ StepType = 'Database'; Subsystem = 'TSQL' } }
+                                'PowerShell' { @{ StepType = 'PowerShell'; Subsystem = 'PowerShell' } }
+                                'CmdExec' { @{ StepType = 'CommandShell'; Subsystem = 'CmdExec' } }
+                                'SSIS' { @{ StepType = 'IntegrationServices'; Subsystem = 'SSIS' } }
+                                'ActiveScripting' { @{ StepType = 'Script'; Subsystem = 'ActiveScripting' } }
+                                { $_ -in @('Snapshot', 'LogReader', 'Distribution', 'Merge', 'QueueReader') } {
+                                    @{ StepType = 'Replication'; Subsystem = [string]$_ }
+                                }
+                                { $_ -in @('AnalysisQuery', 'AnalysisCommand') } {
+                                    @{ StepType = 'AnalysisServices'; Subsystem = [string]$_ }
+                                }
+                                default { @{ StepType = 'Other'; Subsystem = 'Other' } }
+                            }
+                            [pscustomobject][ordered]@{
+                                JobAlias = $jobAliases[$jobId]
+                                StepId = $stepId
+                                StepType = $stepProfile.StepType
+                                Subsystem = $stepProfile.Subsystem
+                            }
+                        })
+                }
                 'latest-history' {
                     $data['latest-history'] = @($rows | ForEach-Object {
                             $jobId = [string]$_.JobId
@@ -213,17 +331,83 @@ ORDER BY j.job_id;
                             }
                         })
                 }
+                'history' {
+                    $queryHistoryTruncated = $rows.Count -gt $MaximumHistoryRows
+                    $boundedRows = @($rows | Select-Object -First $MaximumHistoryRows)
+                    [Array]::Reverse($boundedRows)
+                    $data.history = @($boundedRows | ForEach-Object {
+                            $jobId = [string]$_.JobId
+                            if (-not $jobAliases.ContainsKey($jobId)) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history references an unrecognized job.')
+                            }
+                            if ($null -eq $_.StepId -or $_.StepId -is [System.DBNull] -or
+                                $null -eq $_.RunStatus -or $_.RunStatus -is [System.DBNull] -or
+                                $null -eq $_.RunDate -or $_.RunDate -is [System.DBNull] -or
+                                $null -eq $_.RunTime -or $_.RunTime -is [System.DBNull] -or
+                                $null -eq $_.RunDuration -or $_.RunDuration -is [System.DBNull]) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history contains missing required values.')
+                            }
+                            $stepId = [int]$_.StepId
+                            if ($stepId -lt 0) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history step identifier is invalid.')
+                            }
+                            $statusCode = [int]$_.RunStatus
+                            if (-not $historyOutcomeMap.ContainsKey($statusCode)) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history outcome is unsupported.')
+                            }
+                            $runDateText = ([int]$_.RunDate).ToString('D8', [System.Globalization.CultureInfo]::InvariantCulture)
+                            $runDate = [DateTime]::ParseExact($runDateText, 'yyyyMMdd', [System.Globalization.CultureInfo]::InvariantCulture)
+                            $runTimeCode = [int]$_.RunTime
+                            if ($runTimeCode -lt 0 -or $runTimeCode -gt 235959) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history time is invalid.')
+                            }
+                            $runTimeText = $runTimeCode.ToString('D6', [System.Globalization.CultureInfo]::InvariantCulture)
+                            $runTime = [DateTime]::ParseExact($runTimeText, 'HHmmss', [System.Globalization.CultureInfo]::InvariantCulture)
+                            $durationCode = [int]$_.RunDuration
+                            if ($durationCode -lt 0) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history duration is invalid.')
+                            }
+                            $durationHours = [Math]::Floor($durationCode / 10000)
+                            $durationMinutes = [Math]::Floor(($durationCode % 10000) / 100)
+                            $durationSeconds = $durationCode % 100
+                            if ($durationMinutes -gt 59 -or $durationSeconds -gt 59) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history duration is invalid.')
+                            }
+                            $retries = if ($null -eq $_.RetriesAttempted -or $_.RetriesAttempted -is [System.DBNull]) {
+                                $null
+                            }
+                            else {
+                                [int]$_.RetriesAttempted
+                            }
+                            if ($null -ne $retries -and $retries -lt 0) {
+                                throw [System.IO.InvalidDataException]::new('SQL Agent history retry count is invalid.')
+                            }
+                            [pscustomobject][ordered]@{
+                                JobAlias = $jobAliases[$jobId]
+                                StepId = $stepId
+                                RunDateLocal = $runDate.ToString('yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture)
+                                RunTimeLocal = $runTime.ToString('HH:mm:ss', [System.Globalization.CultureInfo]::InvariantCulture)
+                                Outcome = $historyOutcomeMap[$statusCode]
+                                DurationSeconds = [long](($durationHours * 3600) + ($durationMinutes * 60) + $durationSeconds)
+                                RetriesAttempted = $retries
+                            }
+                        })
+                    $historyTruncated = $queryHistoryTruncated
+                    $historyWindow.Truncated = $historyTruncated
+                }
             }
+            $recordCount = if ($queryId -eq 'history') { $data.history.Count } else { $rows.Count }
             $queryResults.Add([pscustomobject]@{
                     QueryId = $queryId
                     Required = [bool]$entry.Required
                     Status = 'Succeeded'
-                    RecordCount = $rows.Count
+                    RecordCount = $recordCount
                     ErrorCode = $null
                 })
         }
         catch {
             $exceptionType = $_.Exception.GetType().FullName
+            $queryError = $_
             $queryResults.Add([pscustomobject]@{
                     QueryId = $queryId
                     Required = [bool]$entry.Required
@@ -238,20 +422,27 @@ ORDER BY j.job_id;
                     $queryId
                 ))
         }
+        if ($queryError) {
+            Complete-SsasHealthExecutionOperation -Operation $queryStep -ErrorRecord $queryError
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $queryStep -Status Succeeded
+        }
     }
+    Write-SsasHealthExecutionProgress -Operation $operation -Completed $queryResults.Count -Total @($catalog.Queries).Count -Unit Queries -Force
 
     $failedCount = @($queryResults | Where-Object Status -eq 'Failed').Count
     $status = if ($failedCount -eq $queryResults.Count) {
         'Failed'
     }
-    elseif ($failedCount -gt 0) {
+    elseif ($failedCount -gt 0 -or $historyTruncated) {
         'Partial'
     }
     else {
         'Succeeded'
     }
     $evidence = [ordered]@{
-        SchemaVersion = '1.1.0'
+        SchemaVersion = '1.3.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId
@@ -260,8 +451,11 @@ ORDER BY j.job_id;
         Status = $status
         Queries = @($queryResults.ToArray())
         Jobs = @($data.jobs)
+        JobSteps = @($data.steps)
         Schedules = @($data.schedules)
         LatestHistory = @($data['latest-history'])
+        History = @($data.history)
+        HistoryWindow = $historyWindow
     }
     Write-SsasHealthJson -InputObject $evidence -Path $evidencePath
     if (-not (Test-Json -LiteralPath $evidencePath -SchemaFile $evidenceSchemaPath -ErrorAction Stop)) {
@@ -270,8 +464,8 @@ ORDER BY j.job_id;
 
     [pscustomobject]@{
         CollectorName = 'Get-SsasHealthSqlAgentEvidence'
-        CollectorVersion = '0.1.0'
-        SchemaVersion = '1.1.0'
+        CollectorVersion = '0.3.0'
+        SchemaVersion = '1.3.0'
         RunId = $RunId
         ServerId = $ServerId
         InstanceId = $InstanceId

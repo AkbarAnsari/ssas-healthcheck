@@ -3,6 +3,12 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      full_validation:
+        description: 'Run the full release suite and coverage, including synthetic estate/scale tests'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -10,41 +16,54 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - powershell: '7.4.13'
+            sha256: '8FB52D2172D285B230C2857A90BA4DD28ECF6477BA4A91F91B6854A647B33B65'
+          - powershell: '7.6.6'
+            sha256: '02FE458BE20493FBDF43F61EA20610B811EE6C738AB1676C61B9CFCD1A33C860'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Stage verified portable PowerShell
+        shell: pwsh
+        env:
+          PWSH_VERSION: ${{ matrix.powershell }}
+          PWSH_SHA256: ${{ matrix.sha256 }}
+        run: |
+          $archiveName = "PowerShell-$env:PWSH_VERSION-win-x64.zip"
+          $archive = Join-Path $env:RUNNER_TEMP $archiveName
+          $runtime = Join-Path $env:RUNNER_TEMP "pwsh-$env:PWSH_VERSION"
+          Invoke-WebRequest "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/$archiveName" -OutFile $archive
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne $env:PWSH_SHA256) {
+            throw 'PowerShell archive SHA-256 mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $runtime
+          "VALIDATION_PWSH=$(Join-Path $runtime 'pwsh.exe')" >> $env:GITHUB_ENV
       - name: Install pinned development modules
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser -Force -SkipPublisherCheck
-      - name: Run complete Gate 1 validation
+      - name: Validate source repository
+        timeout-minutes: 120
         shell: pwsh
+        env:
+          FULL_VALIDATION: ${{ inputs.full_validation }}
         run: |
-          ./tools/Invoke-Gate1Validation.ps1 `
-            -Environment Hosted `
-            -OutputRoot ./out/gate1-validation `
-            -ExpectedCommitSha $env:GITHUB_SHA
-      - name: Verify deterministic audit generation
-        shell: pwsh
-        run: |
-          ./tools/New-Gate1CoverageAudit.ps1 `
-            -ValidationEvidencePath ./out/gate1-validation/gate1-validation.json `
-            -OutputPath ./out/gate1-validation/coverage-audit-a.md
-          ./tools/New-Gate1CoverageAudit.ps1 `
-            -ValidationEvidencePath ./out/gate1-validation/gate1-validation.json `
-            -OutputPath ./out/gate1-validation/coverage-audit-b.md
-          if ((Get-FileHash ./out/gate1-validation/coverage-audit-a.md -Algorithm SHA256).Hash -cne
-              (Get-FileHash ./out/gate1-validation/coverage-audit-b.md -Algorithm SHA256).Hash) {
-            throw 'Audit regeneration was not deterministic.'
-          }
-      - name: Publish sanitized closure evidence
+          $options = @()
+          if ($env:FULL_VALIDATION -eq 'true') { $options += '-Full' }
+          & $env:VALIDATION_PWSH -NoProfile -File ./tools/Invoke-RepositoryValidation.ps1 `
+            -OutputRoot ./out/repository-validation `
+            -ExpectedCommitSha $env:GITHUB_SHA @options
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish validation results
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: gate1-closure-evidence-${{ github.sha }}
+          name: repository-validation-${{ github.sha }}-pwsh-${{ matrix.powershell }}
           path: |
-            out/gate1-validation/gate1-validation.json
-            out/gate1-validation/semantic-a.json
-            out/gate1-validation/semantic-b.json
-            out/gate1-validation/coverage-audit-a.md
+            out/repository-validation/validation.json
+            out/repository-validation/source-coverage.xml
           if-no-files-found: error
           retention-days: 30

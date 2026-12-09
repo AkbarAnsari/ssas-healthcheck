@@ -18,6 +18,16 @@
         "RelationshipId": { "type": "string", "pattern": "\\S" },
         "MeasureId": { "type": "string", "pattern": "\\S" },
         "ProcessingId": { "type": "string", "pattern": "\\S" },
+        "JobAlias": { "type": "string", "pattern": "^job-[0-9]{4,6}$" },
+        "ModelAlias": { "type": ["string", "null"] },
+        "StartedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" },
+        "StartedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "EndedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "DurationSeconds": { "type": "integer", "minimum": 0 },
+        "Outcome": { "enum": ["Failed", "Succeeded", "Retry", "Cancelled", "InProgress"] },
+        "RetriesAttempted": { "type": ["integer", "null"], "minimum": 0 },
+        "TimestampStatus": { "enum": ["Converted", "UnknownTimeZone", "InvalidLocalTime", "AmbiguousLocalTime"] },
+        "SourceTimeZoneId": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
         "SampleId": { "type": "string", "pattern": "\\S" },
         "SnapshotId": { "type": "string", "pattern": "\\S" },
         "ResourceId": { "type": "string", "pattern": "\\S" },
@@ -40,7 +50,7 @@
       "properties": {
         "ServerId": { "type": "string", "minLength": 1 },
         "InstanceId": { "type": "string", "minLength": 1 },
-        "Platform": { "enum": ["OnPremises", "AzureVM"] }
+        "Platform": { "enum": ["OnPremises", "AzureVM", "AzureAnalysisServices"] }
       }
     },
     "CollectionRun": {
@@ -144,13 +154,26 @@
     },
     "ProcessingHistory": {
       "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["ProcessingId", "ServerId", "StartedAtUtc", "EvidenceIds"],
+      "required": [
+        "ProcessingId", "RunId", "ServerId", "InstanceId", "JobAlias", "ModelAlias",
+        "StartedAtLocal", "StartedAtUtc", "EndedAtUtc", "DurationSeconds", "Outcome",
+        "RetriesAttempted", "TimestampStatus", "SourceTimeZoneId", "EvidenceIds"
+      ],
       "properties": {
         "ProcessingId": { "type": "string" },
         "ServerId": { "type": "string" },
-        "StartedAtUtc": { "type": "string", "format": "date-time" },
+        "InstanceId": { "type": "string" },
+        "RunId": { "type": "string" },
+        "JobAlias": { "type": "string", "pattern": "^job-[0-9]{4,6}$" },
+        "ModelAlias": { "type": ["string", "null"] },
+        "StartedAtLocal": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$" },
+        "StartedAtUtc": { "type": ["string", "null"], "format": "date-time" },
         "EndedAtUtc": { "type": ["string", "null"], "format": "date-time" },
-        "Outcome": { "type": ["string", "null"] }
+        "DurationSeconds": { "type": "integer", "minimum": 0 },
+        "Outcome": { "enum": ["Failed", "Succeeded", "Retry", "Cancelled", "InProgress"] },
+        "RetriesAttempted": { "type": ["integer", "null"], "minimum": 0 },
+        "TimestampStatus": { "enum": ["Converted", "UnknownTimeZone", "InvalidLocalTime", "AmbiguousLocalTime"] },
+        "SourceTimeZoneId": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 }
       }
     },
     "PerfSample": {
@@ -166,14 +189,46 @@
     },
     "SessionCommandLockSnapshot": {
       "allOf": [{ "$ref": "#/$defs/EntityBase" }],
-      "required": ["SnapshotId", "ServerId", "CapturedAtUtc", "EvidenceIds"],
+      "required": [
+        "SnapshotId", "EvidenceIds", "RunId", "ServerId", "InstanceId", "CaptureId",
+        "ParentCaptureId", "SampleIndex", "CapturedAtUtc", "ElapsedMilliseconds", "Rowsets"
+      ],
+      "additionalProperties": false,
       "properties": {
-        "SnapshotId": { "type": "string" },
-        "ServerId": { "type": "string" },
+        "SnapshotId": { "type": "string", "pattern": "^ev-[0-9a-f]{20}-[0-9]{1,2}$" },
+        "EvidenceIds": { "maxItems": 1, "items": { "pattern": "^ev-[0-9a-f]{20}$" } },
+        "RunId": { "type": "string", "minLength": 1 },
+        "ServerId": { "type": "string", "minLength": 1 },
+        "InstanceId": { "type": "string", "pattern": "^instance-[0-9]{4,6}$" },
+        "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "ParentCaptureId": { "type": ["string", "null"] },
+        "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 59 },
         "CapturedAtUtc": { "type": "string", "format": "date-time" },
-        "Sessions": { "type": "array" },
-        "Commands": { "type": "array" },
-        "Locks": { "type": "array" }
+        "ElapsedMilliseconds": { "type": "integer", "minimum": 0, "maximum": 299999 },
+        "Rowsets": {
+          "type": "object",
+          "required": [
+            "DISCOVER_SESSIONS", "DISCOVER_COMMANDS", "DISCOVER_JOBS",
+            "DISCOVER_LOCKS", "DISCOVER_TRANSACTIONS", "DISCOVER_MEMORYGRANT"
+          ],
+          "propertyNames": {
+            "enum": [
+              "DISCOVER_SESSIONS", "DISCOVER_COMMANDS", "DISCOVER_JOBS",
+              "DISCOVER_LOCKS", "DISCOVER_TRANSACTIONS", "DISCOVER_MEMORYGRANT"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["Status", "ReasonCodes", "ObservedAtUtc", "Rows"],
+            "additionalProperties": false,
+            "properties": {
+              "Status": { "enum": ["Succeeded", "Partial", "Failed", "NotCollected", "NotSupported"] },
+              "ReasonCodes": { "type": "array", "items": { "type": "string" } },
+              "ObservedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+              "Rows": { "type": "array", "maxItems": 500, "items": { "type": "object" } }
+            }
+          }
+        }
       }
     },
     "AzureVMConfig": {

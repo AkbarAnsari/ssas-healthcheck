@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["CompletenessSchemaVersion", "RunId", "Status", "ManifestVerified", "VerifiedArtifactCount", "Servers"],
   "properties": {
-    "CompletenessSchemaVersion": { "const": "1.1.0" },
+    "CompletenessSchemaVersion": { "const": "1.2.0" },
     "RunId": { "type": "string" },
     "Status": { "enum": ["Complete", "Incomplete"] },
     "ManifestVerified": { "type": "boolean" },
@@ -31,9 +31,32 @@
               "required": ["Id", "Status", "EvidenceIds"],
               "properties": {
                 "Id": { "type": "string", "minLength": 1 },
-                "Status": { "enum": ["Complete", "Incomplete"] },
-                "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+                "Status": { "enum": ["Complete", "Incomplete", "NotApplicable"] },
+                "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+                "ServerMode": { "enum": ["Tabular", "Multidimensional", null] },
+                "CompatibilityLevels": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "integer", "minimum": 0 }
+                },
+                "ReasonCode": {
+                  "enum": [
+                    "UnsupportedModelType",
+                    "UnsupportedCompatibilityLevel",
+                    "MixedCompatibilityLevels",
+                    "ModelCompatibilityUnknown",
+                    "ModelMetadataConflict",
+                    "ModelCollectionFailed"
+                  ]
+                },
+                "Reason": { "type": "string", "minLength": 1 }
               },
+              "allOf": [
+                {
+                  "if": { "properties": { "Status": { "const": "NotApplicable" } }, "required": ["Status"] },
+                  "then": { "required": ["ReasonCode", "Reason"] }
+                }
+              ],
               "additionalProperties": false
             }
           },

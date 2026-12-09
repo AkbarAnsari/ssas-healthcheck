@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/job.schema.json",
+  "title": "Durable first-class job snapshot",
+  "type": "object",
+  "required": ["SchemaVersion", "JobId", "JobGuid", "JobName", "JobType", "JobDefinitionVersion", "JobStatus", "State", "CreatedAtUtc", "StartedAtUtc", "CompletedAtUtc", "RequestedBy", "ExecutionContext", "ConfigurationReference", "WorkflowReferences", "CorrelationId", "ParentJobId", "WorkflowId", "LastUpdatedAtUtc", "LastEventSequence"],
+  "properties": {
+    "SchemaVersion": { "enum": ["1.0.0", "2.0.0"] },
+    "JobId": { "type": "string", "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+    "JobGuid": { "type": "string", "format": "uuid" },
+    "JobName": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "JobType": { "enum": ["Estate", "Direct", "Offline", "Operation"] },
+    "JobDefinitionVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "JobStatus": { "enum": ["Created", "Validating", "Queued", "Running", "Pausing", "Paused", "Cancelling", "Cancelled", "Completed", "CompletedWithWarnings", "Failed", "Interrupted", "Initializing", "CancelRequested"] },
+    "State": { "type": "string" },
+    "WorkflowId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "CreatedAtUtc": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "StartedAtUtc": { "type": ["string", "null"], "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "CompletedAtUtc": { "type": ["string", "null"], "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "RequestedBy": { "type": "string", "maxLength": 128 },
+    "ExecutionContext": { "type": "object" },
+    "ConfigurationReference": { "type": "string", "maxLength": 128 },
+    "WorkflowReferences": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "CorrelationId": { "type": "string", "format": "uuid" },
+    "ParentJobId": { "type": ["string", "null"], "pattern": "^SSASHC-[0-9]{8}-[0-9]{4,}$" },
+    "LastUpdatedAtUtc": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "LastEventSequence": { "type": "integer", "minimum": 1 }
+  },
+  "additionalProperties": true
+}

@@ -1,39 +1,51 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ssas-healthcheck.invalid/schemas/rules/rules.schema.json",
-  "title": "ReviewedDataOnlyRuleCatalog",
+  "title": "Reviewed typed, data-only assessment rule catalog",
   "type": "object",
   "required": ["SchemaVersion", "Rules"],
+  "additionalProperties": false,
   "properties": {
-    "SchemaVersion": { "const": "1.0.0" },
+    "SchemaVersion": { "enum": ["1.2.0", "2.0.0"] },
     "Rules": {
-      "type": "array",
-      "minItems": 1,
+      "type": "array", "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["RuleId", "Title", "Severity", "Operator", "Value"],
+        "required": ["RuleId", "Title", "Severity", "RuleClass", "HardTrigger", "Hypothesis", "EvidenceGap", "Operator", "Value"],
+        "additionalProperties": false,
         "properties": {
           "RuleId": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]{2,63}$" },
           "Title": { "type": "string", "minLength": 1 },
+          "Description": { "type": "string" },
           "Severity": { "enum": ["Informational", "Low", "Medium", "High", "Critical"] },
-          "Operator": { "enum": ["EvidenceKindPresent", "EvidenceCountAtLeast"] },
-          "Value": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] },
+          "RuleClass": { "enum": ["Documented", "CustomerSla", "EstateRelative", "EvidenceQuality"] },
+          "Category": { "enum": ["EvidenceQuality", "Configuration", "Model", "Processing", "Performance", "OperationalRisk", "EstateComparison"] },
+          "HardTrigger": { "type": "boolean" },
+          "Hypothesis": { "type": "boolean" },
+          "EvidenceGap": { "enum": ["None", "Optional", "Required"] },
+          "Operator": { "enum": ["EvidenceKindPresent", "EvidenceCountAtLeast", "Equals", "NotEquals", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "Between", "In", "NotIn", "Exists", "Missing", "RatioGreaterThan", "RatioGreaterThanOrEqual", "RatioLessThan", "RatioLessThanOrEqual", "ThresholdGreaterThan", "ThresholdGreaterThanOrEqual", "ThresholdLessThan", "ThresholdLessThanOrEqual", "PeerGreaterThanRatio", "PeerLessThanRatio"] },
+          "Value": {},
+          "Entity": { "type": "string" },
+          "Field": { "type": "string" },
+          "DenominatorField": { "type": "string" },
+          "Filter": { "type": "object", "required": ["Field", "Value"], "additionalProperties": false, "properties": { "Field": { "type": "string" }, "Value": {} } },
+          "Aggregate": { "enum": ["First", "Min", "Max", "Average", "Sum", "All"] },
+          "Applicability": { "enum": ["Always", "Platform", "SupportedCapability", "PeerGroup"] },
+          "Platforms": { "type": "array", "uniqueItems": true, "items": { "enum": ["OnPremises", "AzureVM", "AzureAnalysisServices"] } },
+          "RequiredEntity": { "type": "string" },
+          "MinimumPeers": { "type": "integer", "minimum": 2, "maximum": 1000 },
+          "SourceReference": { "type": "string", "minLength": 1 },
           "FindingDescription": { "type": "string", "minLength": 1 },
-          "RecommendationText": { "type": "string", "minLength": 1 }
+          "Impact": { "type": "string", "minLength": 1 },
+          "RecommendationText": { "type": "string", "minLength": 1 },
+          "ValidationMethod": { "type": "string", "minLength": 1 }
         },
         "allOf": [
-          {
-            "if": { "properties": { "Operator": { "const": "EvidenceKindPresent" } }, "required": ["Operator"] },
-            "then": { "properties": { "Value": { "type": "string", "minLength": 1 } } }
-          },
-          {
-            "if": { "properties": { "Operator": { "const": "EvidenceCountAtLeast" } }, "required": ["Operator"] },
-            "then": { "properties": { "Value": { "type": "integer", "minimum": 0 } } }
-          }
-        ],
-        "additionalProperties": false
+          { "if": { "properties": { "SchemaVersion": { "const": "2.0.0" } }, "required": ["SchemaVersion"] }, "then": { "required": ["Category", "Applicability"] } },
+          { "if": { "properties": { "Operator": { "enum": ["EvidenceKindPresent", "EvidenceCountAtLeast"] } } }, "then": { "properties": { "Category": { "const": "EvidenceQuality" } } } },
+          { "if": { "properties": { "Operator": { "enum": ["Equals", "NotEquals", "GreaterThan", "GreaterThanOrEqual", "LessThan", "LessThanOrEqual", "Between", "In", "NotIn", "Exists", "Missing", "RatioGreaterThan", "RatioGreaterThanOrEqual", "RatioLessThan", "RatioLessThanOrEqual", "ThresholdGreaterThan", "ThresholdGreaterThanOrEqual", "ThresholdLessThan", "ThresholdLessThanOrEqual", "PeerGreaterThanRatio", "PeerLessThanRatio"] } } }, "then": { "required": ["Entity", "Field"] } }
+        ]
       }
     }
-  },
-  "additionalProperties": false
+  }
 }

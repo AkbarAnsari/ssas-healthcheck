@@ -1,14 +1,26 @@
 {
-  "QueryLibraryVersion": "1.0.0",
+  "QueryLibraryVersion": "1.1.0",
   "Provider": "WindowsPerformanceCounter",
   "SamplingMode": "OneSecondDelta",
   "Counters": [
-    { "CounterId": "processor-total", "CounterPath": "\\Processor(_Total)\\% Processor Time", "Unit": "Percent" },
-    { "CounterId": "memory-available-mb", "CounterPath": "\\Memory\\Available MBytes", "Unit": "Megabytes" },
-    { "CounterId": "memory-pages-per-second", "CounterPath": "\\Memory\\Pages/sec", "Unit": "PagesPerSecond" },
-    { "CounterId": "system-processor-queue", "CounterPath": "\\System\\Processor Queue Length", "Unit": "Count" },
-    { "CounterId": "physical-disk-read-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Read", "Unit": "Seconds" },
-    { "CounterId": "physical-disk-write-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Write", "Unit": "Seconds" },
-    { "CounterId": "physical-disk-queue", "CounterPath": "\\PhysicalDisk(_Total)\\Current Disk Queue Length", "Unit": "Count" }
+    { "CounterId": "processor-total", "CounterPath": "\\Processor(_Total)\\% Processor Time", "Unit": "Percent", "CounterGroup": "Windows" },
+    { "CounterId": "memory-available-mb", "CounterPath": "\\Memory\\Available MBytes", "Unit": "Megabytes", "CounterGroup": "Windows" },
+    { "CounterId": "memory-pages-per-second", "CounterPath": "\\Memory\\Pages/sec", "Unit": "PagesPerSecond", "CounterGroup": "Windows" },
+    { "CounterId": "system-processor-queue", "CounterPath": "\\System\\Processor Queue Length", "Unit": "Count", "CounterGroup": "Windows" },
+    { "CounterId": "physical-disk-read-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Read", "Unit": "Seconds", "CounterGroup": "Windows" },
+    { "CounterId": "physical-disk-write-latency", "CounterPath": "\\PhysicalDisk(_Total)\\Avg. Disk sec/Write", "Unit": "Seconds", "CounterGroup": "Windows" },
+    { "CounterId": "physical-disk-queue", "CounterPath": "\\PhysicalDisk(_Total)\\Current Disk Queue Length", "Unit": "Count", "CounterGroup": "Windows" },
+    { "CounterId": "ssas-current-lock-waits", "CounterPath": "\\MSOLAP$*:Locks\\Current lock waits", "Unit": "Count", "CounterGroup": "Locks" },
+    { "CounterId": "ssas-lock-waits-per-second", "CounterPath": "\\MSOLAP$*:Locks\\Lock waits/sec", "Unit": "EventsPerSecond", "CounterGroup": "Locks" },
+    { "CounterId": "ssas-memory-usage-kb", "CounterPath": "\\MSOLAP$*:Memory\\Memory Usage KB", "Unit": "Kilobytes", "CounterGroup": "Memory" },
+    { "CounterId": "ssas-quota-blocked", "CounterPath": "\\MSOLAP$*:Memory\\Quota Blocked", "Unit": "Count", "CounterGroup": "Memory" },
+    { "CounterId": "ssas-rows-read-per-second", "CounterPath": "\\MSOLAP$*:Processing\\Rows read/sec", "Unit": "RowsPerSecond", "CounterGroup": "Processing" },
+    { "CounterId": "ssas-current-processing-partitions", "CounterPath": "\\MSOLAP$*:Processing Aggregations\\Current partitions", "Unit": "Count", "CounterGroup": "Processing" },
+    { "CounterId": "ssas-current-measure-group-queries", "CounterPath": "\\MSOLAP$*:Storage Engine Query\\Current measure group queries", "Unit": "Count", "CounterGroup": "Storage Engine Query" },
+    { "CounterId": "ssas-queries-answered-per-second", "CounterPath": "\\MSOLAP$*:Storage Engine Query\\Queries answered/sec", "Unit": "QueriesPerSecond", "CounterGroup": "Storage Engine Query" },
+    { "CounterId": "ssas-query-pool-busy-threads", "CounterPath": "\\MSOLAP$*:Threads\\Query pool busy threads", "Unit": "Count", "CounterGroup": "Threads" },
+    { "CounterId": "ssas-query-pool-job-queue-length", "CounterPath": "\\MSOLAP$*:Threads\\Query pool job queue length", "Unit": "Count", "CounterGroup": "Threads" },
+    { "CounterId": "ssas-system-errors-per-second", "CounterPath": "\\MSOLAP$*:Reliability\\System errors/sec", "Unit": "EventsPerSecond", "CounterGroup": "Reliability" },
+    { "CounterId": "ssas-current-panic-mode", "CounterPath": "\\MSOLAP$*:Reliability\\Current panic mode", "Unit": "Count", "CounterGroup": "Reliability" }
   ]
 }

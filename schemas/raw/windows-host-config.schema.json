@@ -21,7 +21,7 @@
     "Components"
   ],
   "properties": {
-    "SchemaVersion": { "const": "1.1.0" },
+    "SchemaVersion": { "enum": ["1.1.0", "1.2.0"] },
     "RunId": { "type": "string", "minLength": 1 },
     "ServerId": { "type": "string", "minLength": 1 },
     "InstanceId": { "type": "string", "minLength": 1 },
@@ -61,8 +61,49 @@
         "type": "object",
         "properties": {
           "NumberOfCores": { "type": ["integer", "number", "null"] },
+          "NumberOfEnabledCore": { "type": ["integer", "number", "null"] },
           "NumberOfLogicalProcessors": { "type": ["integer", "number", "null"] },
           "MaxClockSpeed": { "type": ["integer", "number", "null"] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "NumaNodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["NodeId", "ProcessorGroup", "LogicalProcessorCount"],
+        "properties": {
+          "NodeId": { "type": "integer", "minimum": 0 },
+          "ProcessorGroup": { "type": "integer", "minimum": 0 },
+          "LogicalProcessorCount": { "type": "integer", "minimum": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "PowerPlan": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["IsActive", "PlanCategory"],
+        "properties": {
+          "IsActive": { "type": ["boolean", "null"] },
+          "PlanCategory": {
+            "enum": ["Balanced", "HighPerformance", "PowerSaver", "UltimatePerformance", "CustomOrUnknown"]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "TimeSource": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["SourceCategory"],
+        "properties": {
+          "SourceCategory": {
+            "enum": ["LocalClock", "VirtualMachineProvider", "OtherOrUnclassified"]
+          }
         },
         "additionalProperties": false
       }
@@ -127,11 +168,31 @@
           "Status": { "enum": ["Succeeded", "Failed", "NotApplicable"] },
           "RecordCount": { "type": "integer", "minimum": 0 },
           "ErrorCode": { "type": ["string", "null"] },
-          "ErrorMessage": { "type": ["string", "null"] }
+          "ErrorMessage": { "type": ["string", "null"] },
+          "StatusReasonCode": { "type": ["string", "null"] },
+          "StatusReason": { "type": ["string", "null"] }
         },
         "additionalProperties": false
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "SchemaVersion": { "const": "1.2.0" } },
+        "required": ["SchemaVersion"]
+      },
+      "then": {
+        "required": ["NumaNodes", "PowerPlan", "TimeSource"],
+        "properties": {
+          "Components": {
+            "items": {
+              "required": ["StatusReasonCode", "StatusReason"]
+            }
+          }
+        }
+      }
+    }
+  ],
   "additionalProperties": false
 }

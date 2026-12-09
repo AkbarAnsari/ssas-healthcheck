@@ -25,6 +25,12 @@ function New-SsasHealthEvidenceManifest {
     .PARAMETER CollectorVersion
     Version of the collector or exporter that created the package.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     New-SsasHealthEvidenceManifest -PackageRoot .\EvidencePack -RunId pilot-001
     #>
@@ -39,8 +45,20 @@ function New-SsasHealthEvidenceManifest {
         [ValidateSet('Direct', 'OfflineExport')]
         [string] $CollectionMode,
         [ValidateNotNullOrEmpty()]
-        [string] $CollectorVersion = '0.1.0'
+        [string] $CollectorVersion = '0.1.0',
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Package.Manifest'
+        Name = 'Create evidence manifest'
+        Placement = 'PackageSeal'
+        EvidenceRootParameter = 'PackageRoot'
+        RunIdParameter = 'RunId'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $root = Get-SsasHealthFullPath -Path $PackageRoot
     if (-not (Test-Path -LiteralPath $root -PathType Container)) {
@@ -95,7 +113,9 @@ function New-SsasHealthEvidenceManifest {
         Sort-Object { Get-SsasHealthRelativePath -Root $root -Path $_.FullName }
 
     $artifacts = [System.Collections.Generic.List[object]]::new()
+    $totalFiles = @($files).Count
     foreach ($file in $files) {
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $artifacts.Count -Total $totalFiles -Unit Artifacts
         if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw [System.IO.InvalidDataException]::new("Evidence artifacts cannot be symbolic links or reparse points: $($file.FullName)")
         }
@@ -117,8 +137,19 @@ function New-SsasHealthEvidenceManifest {
         $evidenceId = 'ev-' + [Convert]::ToHexString($identityHash).ToLowerInvariant().Substring(0, 20)
         $timestampMetadata = Get-SsasHealthExplicitEvidenceTimestamp -Path $file.FullName -RelativePath $relativePath
         $sourceStatus = Get-SsasHealthArtifactSourceStatus -PackageRoot $root -RelativePath $relativePath `
-            -RunId $RunId -ServerId ([string]$serverId) `
+            -RunId $RunId -CollectionMode $CollectionMode -ServerId ([string]$serverId) `
             -InstanceId $(if ($serverId) { [string]$instanceByServer[$serverId] } else { '' })
+        $declaredSchemaVersion = '1.0.0'
+        if ($file.Extension -ieq '.json') {
+            try {
+                $raw = Read-SsasHealthJson -Path $file.FullName
+                if ($raw.SchemaVersion) { $declaredSchemaVersion = [string]$raw.SchemaVersion }
+            }
+            catch {
+                throw [IO.InvalidDataException]::new("Evidence JSON cannot be parsed: $relativePath", $_.Exception)
+            }
+        }
+        $sourceIdentity = "$serverId`n$instanceByServer[$serverId]`n$relativePath`n$sourceStatus"
         $artifacts.Add([ordered]@{
                 EvidenceId      = $evidenceId
                 RelativePath    = $relativePath
@@ -131,7 +162,9 @@ function New-SsasHealthEvidenceManifest {
                 SourceCommandId = if ($relativePath -match '/ssas/dmv/(?:catalog-[0-9]{4,6}/)?([^/]+)\.(xml|json|csv)$') {
                     "DMV-$([System.IO.Path]::GetFileNameWithoutExtension($relativePath))-v1"
                 } else { $null }
-                SchemaVersion   = '1.0.0'
+                SchemaVersion   = $declaredSchemaVersion
+                SourceIdentity  = 'src-' + [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                    [Text.Encoding]::UTF8.GetBytes($sourceIdentity))).ToLowerInvariant().Substring(0, 20)
                 SizeBytes       = $file.Length
                 CollectedAtUtc  = $timestampMetadata.CollectedAtUtc
                 FileLastWriteTimeUtc = $file.LastWriteTimeUtc.ToString('o')
@@ -156,6 +189,7 @@ function New-SsasHealthEvidenceManifest {
                 Kind            = Get-SsasHealthArtifactKind -RelativePath $relativePath
             })
     }
+    Write-SsasHealthExecutionProgress -Operation $operation -Completed $artifacts.Count -Total $totalFiles -Unit Artifacts -Force
 
     $manifest = [ordered]@{
         ManifestVersion = '1.1.0'

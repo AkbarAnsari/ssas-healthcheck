@@ -62,6 +62,133 @@ function ConvertTo-SsasHealthSafeComparisonCsvText {
     $text
 }
 
+function Get-SsasHealthComparisonPercentile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [decimal[]] $SortedValues,
+        [Parameter(Mandatory)]
+        [ValidateRange(0, 1)]
+        [decimal] $Percentile
+    )
+
+    $position = [decimal]($SortedValues.Count - 1) * $Percentile
+    $lowerIndex = [int][Math]::Floor($position)
+    $upperIndex = [int][Math]::Ceiling($position)
+    if ($lowerIndex -eq $upperIndex) {
+        return $SortedValues[$lowerIndex]
+    }
+    $fraction = $position - $lowerIndex
+    $SortedValues[$lowerIndex] + (($SortedValues[$upperIndex] - $SortedValues[$lowerIndex]) * $fraction)
+}
+
+function Get-SsasHealthEstatePeerComparison {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object[]] $Profiles
+    )
+
+    $metricDefinitions = @(
+        [pscustomobject]@{ Name = 'LogicalProcessorCount'; Selector = { param($serverProfile) $serverProfile.HostMetrics.LogicalProcessorCount } },
+        [pscustomobject]@{ Name = 'MemoryBytes'; Selector = { param($serverProfile) $serverProfile.HostMetrics.MemoryBytes } },
+        [pscustomobject]@{ Name = 'ModelCount'; Selector = { param($serverProfile) $serverProfile.ModelMetrics.ModelCount } },
+        [pscustomobject]@{ Name = 'TableCount'; Selector = { param($serverProfile) $serverProfile.ModelMetrics.TableCount } },
+        [pscustomobject]@{ Name = 'MeasureCount'; Selector = { param($serverProfile) $serverProfile.ModelMetrics.MeasureCount } },
+        [pscustomobject]@{ Name = 'PartitionCount'; Selector = { param($serverProfile) $serverProfile.ModelMetrics.PartitionCount } },
+        [pscustomobject]@{ Name = 'RelationshipCount'; Selector = { param($serverProfile) $serverProfile.ModelMetrics.RelationshipCount } }
+    )
+    $groups = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new(
+        [System.StringComparer]::Ordinal
+    )
+    foreach ($serverProfile in $Profiles) {
+        $dimensions = $serverProfile.PeerGroupDimensions
+        $dimensionValues = @(
+            $dimensions.Platform,
+            $dimensions.OperatingSystemVersion,
+            $dimensions.ModelModeFamily,
+            $dimensions.CompatibilityFamily,
+            $dimensions.ModelScale
+        )
+        if (@($dimensionValues | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+            $serverProfile.PeerGroupId = $null
+            $serverProfile.PeerGroupStatus = 'NotComparable'
+            continue
+        }
+
+        $groupKey = ConvertTo-Json -InputObject @(
+            $dimensionValues | ForEach-Object { ([string]$_).Trim().ToLowerInvariant() }
+        ) -Compress
+        $groupHash = [System.Security.Cryptography.SHA256]::HashData(
+            [System.Text.Encoding]::UTF8.GetBytes($groupKey)
+        )
+        $serverProfile.PeerGroupId = 'peer-' + [Convert]::ToHexString($groupHash).ToLowerInvariant().Substring(0, 16)
+        $serverProfile.PeerGroupStatus = 'Comparable'
+        if (-not $groups.ContainsKey($serverProfile.PeerGroupId)) {
+            $groups.Add($serverProfile.PeerGroupId, [System.Collections.Generic.List[object]]::new())
+        }
+        $groups[$serverProfile.PeerGroupId].Add($serverProfile)
+    }
+
+    foreach ($serverProfile in $Profiles) {
+        $peerProfiles = if ($serverProfile.PeerGroupStatus -eq 'Comparable') {
+            $groups[$serverProfile.PeerGroupId]
+        }
+        else {
+            [System.Collections.Generic.List[object]]::new()
+        }
+        $checks = foreach ($definition in $metricDefinitions) {
+            $value = & $definition.Selector $serverProfile
+            $peerValues = @(
+                $peerProfiles |
+                    ForEach-Object { & $definition.Selector $_ } |
+                    Where-Object { $null -ne $_ } |
+                    ForEach-Object { [decimal]$_ } |
+                    Sort-Object
+            )
+            $status = 'NotEvaluated'
+            $reasonCode = $null
+            $lowerFence = $null
+            $upperFence = $null
+            if ($serverProfile.PeerGroupStatus -ne 'Comparable') {
+                $reasonCode = 'MissingPeerGroupDimension'
+            }
+            elseif ($null -eq $value) {
+                $reasonCode = 'MetricUnavailable'
+            }
+            elseif ($peerValues.Count -lt 4) {
+                $reasonCode = 'InsufficientPeerCount'
+            }
+            else {
+                $firstQuartile = Get-SsasHealthComparisonPercentile -SortedValues $peerValues -Percentile 0.25
+                $thirdQuartile = Get-SsasHealthComparisonPercentile -SortedValues $peerValues -Percentile 0.75
+                $interquartileRange = $thirdQuartile - $firstQuartile
+                $lowerFence = $firstQuartile - ([decimal]1.5 * $interquartileRange)
+                $upperFence = $thirdQuartile + ([decimal]1.5 * $interquartileRange)
+                if ([decimal]$value -lt $lowerFence -or [decimal]$value -gt $upperFence) {
+                    $status = 'Outlier'
+                    $reasonCode = 'OutsidePeerFences'
+                }
+                else {
+                    $status = 'WithinRange'
+                }
+            }
+            [ordered]@{
+                Metric = $definition.Name
+                Status = $status
+                Value = if ($null -ne $value) { [decimal]$value } else { $null }
+                PeerCount = $peerValues.Count
+                LowerFence = $lowerFence
+                UpperFence = $upperFence
+                Method = 'TukeyIqr1.5'
+                ReasonCode = $reasonCode
+            }
+        }
+        $serverProfile.OutlierChecks = @($checks)
+    }
+    @($Profiles)
+}
+
 function New-SsasHealthEstateComparisonReport {
     <#
     .SYNOPSIS
@@ -73,7 +200,8 @@ function New-SsasHealthEstateComparisonReport {
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
     param(
         [Parameter(Mandatory)]
-        [string] $PackageRoot
+        [string] $PackageRoot,
+        [System.Collections.IDictionary] $CriticalityModifiers = @{}
     )
 
     $root = Get-SsasHealthFullPath -Path $PackageRoot
@@ -144,7 +272,8 @@ function New-SsasHealthEstateComparisonReport {
     $triage = Read-SsasHealthVerifiedTriage `
         -TriagePath $inputFiles.Triage `
         -Completeness $completeness `
-        -RuleResults $ruleResults
+        -RuleResults $ruleResults `
+        -CriticalityModifiers $CriticalityModifiers
     $manifest = Read-SsasHealthJson -Path (Join-Path $root 'manifest.json')
     $expectedModelInventory = ConvertTo-SsasHealthModelInventory `
         -RunId ([string]$manifest.RunId) `
@@ -206,8 +335,7 @@ function New-SsasHealthEstateComparisonReport {
     }
     foreach ($serverId in $inventoryByServer.Keys) {
         $isComplete = [string]$completenessByServer[$serverId].Status -eq 'Complete'
-        $isTriaged = [string]$triageByServer[$serverId].Status -ne 'Incomplete'
-        if ($isComplete -ne $isTriaged) {
+        if ($isComplete -ne [bool]$triageByServer[$serverId].EvidenceComplete) {
             throw [System.IO.InvalidDataException]::new("Triage status conflicts with verified completeness for server '$serverId'.")
         }
     }
@@ -291,10 +419,7 @@ function New-SsasHealthEstateComparisonReport {
 
         $completenessEntry = $completenessByServer[$serverId]
         $decision = $triageByServer[$serverId]
-        $score = ConvertTo-SsasHealthComparisonCount -Value $decision.Score -FieldName 'Score'
-        if ($null -ne $score -and $score -gt 100) {
-            throw [System.IO.InvalidDataException]::new("Triage score is outside the supported range for server '$serverId'.")
-        }
+        $score = if ($null -ne $decision.Score) { [decimal]$decision.Score } else { $null }
         $availableRowsets = $rowsetAvailableByServer[$serverId]
         $serverModels = @($modelInventory.Models | Where-Object { [string]$_.ServerId -ceq $serverId })
         $serverModelIds = @($serverModels | ForEach-Object ModelId)
@@ -325,6 +450,48 @@ function New-SsasHealthEstateComparisonReport {
         else {
             'Partial'
         }
+        $modelModeValues = @($serverModels | ForEach-Object ModelMode)
+        $modelModeFamily = if ($serverModels.Count -gt 0 -and
+            @($modelModeValues | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -eq 0) {
+            ($modelModeValues | Sort-Object -Unique) -join ','
+        }
+        else {
+            $null
+        }
+        $compatibilityLevels = @($serverModels | ForEach-Object CompatibilityLevel)
+        $compatibilityFamily = if ($serverModels.Count -gt 0 -and
+            @($compatibilityLevels | Where-Object { $null -eq $_ }).Count -eq 0) {
+            @($compatibilityLevels |
+                ForEach-Object { [int][Math]::Floor([decimal]$_ / 100) * 100 } |
+                Sort-Object -Unique |
+                ForEach-Object { "$_-$(($_ + 99))" }) -join ','
+        }
+        else {
+            $null
+        }
+        $osVersionFamily = $null
+        if ($null -ne $osVersion -and
+            [string]$osVersion -match '^(?<family>\d+(?:\.\d+){1,2})(?:\.|$)') {
+            $osVersionFamily = $Matches.family
+        }
+        $modelScale = if ($null -eq $metricValues.TableCount) {
+            $null
+        }
+        elseif ($metricValues.TableCount -eq 0) {
+            '0'
+        }
+        elseif ($metricValues.TableCount -lt 10) {
+            '1-9'
+        }
+        elseif ($metricValues.TableCount -lt 100) {
+            '10-99'
+        }
+        elseif ($metricValues.TableCount -lt 1000) {
+            '100-999'
+        }
+        else {
+            '1000+'
+        }
         [ordered]@{
             ServerId = $serverId
             InstanceId = [string]$server.InstanceId
@@ -332,7 +499,7 @@ function New-SsasHealthEstateComparisonReport {
             CompletenessStatus = [string]$completenessEntry.Status
             MissingKinds = @($completenessEntry.MissingKinds | Sort-Object -Unique)
             TriageStatus = [string]$decision.Status
-            Score = if ($null -ne $score) { [int]$score } else { $null }
+            Score = $score
             EvidenceCount = $serverEvidence.Count
             EvidenceIds = @($serverEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
             HostMetrics = [ordered]@{
@@ -341,6 +508,13 @@ function New-SsasHealthEstateComparisonReport {
                 OsBuild = if ($null -ne $osBuild) { [string]$osBuild } else { $null }
                 LogicalProcessorCount = $metricValues.LogicalProcessorCount
                 MemoryBytes = $metricValues.MemoryBytes
+            }
+            PeerGroupDimensions = [ordered]@{
+                Platform = [string]$server.Platform
+                OperatingSystemVersion = $osVersionFamily
+                ModelModeFamily = $modelModeFamily
+                CompatibilityFamily = $compatibilityFamily
+                ModelScale = $modelScale
             }
             ModelInventoryStatus = $modelAvailability
             ModelMetrics = [ordered]@{
@@ -352,6 +526,7 @@ function New-SsasHealthEstateComparisonReport {
             }
         }
     }
+    $profiles = @(Get-SsasHealthEstatePeerComparison -Profiles @($profiles))
 
     $metricDefinitions = @(
         [pscustomobject]@{ Name = 'LogicalProcessorCount'; Unit = 'cores'; Selector = { $_.HostMetrics.LogicalProcessorCount } },
@@ -391,7 +566,7 @@ function New-SsasHealthEstateComparisonReport {
     }
 
     $report = [ordered]@{
-        ReportSchemaVersion = '1.0.0'
+        ReportSchemaVersion = '1.1.0'
         RunId = [string]$manifest.RunId
         Scope = 'DescriptiveOnly'
         ServerCount = $profiles.Count
@@ -422,6 +597,19 @@ function New-SsasHealthEstateComparisonReport {
                 OsBuild = ConvertTo-SsasHealthSafeComparisonCsvText -Value $_.HostMetrics.OsBuild
                 LogicalProcessorCount = $_.HostMetrics.LogicalProcessorCount
                 MemoryBytes = $_.HostMetrics.MemoryBytes
+                PeerGroupId = $_.PeerGroupId
+                PeerGroupStatus = $_.PeerGroupStatus
+                PeerGroupDimensions = @(
+                    $_.PeerGroupDimensions.Platform,
+                    $_.PeerGroupDimensions.OperatingSystemVersion,
+                    $_.PeerGroupDimensions.ModelModeFamily,
+                    $_.PeerGroupDimensions.CompatibilityFamily,
+                    $_.PeerGroupDimensions.ModelScale
+                ) -join ';'
+                OutlierFlags = @($_.OutlierChecks | Where-Object Status -eq 'Outlier' | ForEach-Object Metric) -join ';'
+                PeerMetricChecks = @($_.OutlierChecks | ForEach-Object {
+                        "$($_.Metric):$($_.Status)" + $(if ($_.ReasonCode) { "($($_.ReasonCode))" })
+                    }) -join ';'
                 ModelInventoryStatus = $_.ModelInventoryStatus
                 ModelCount = $_.ModelMetrics.ModelCount
                 TableCount = $_.ModelMetrics.TableCount
@@ -434,8 +622,28 @@ function New-SsasHealthEstateComparisonReport {
 
     $encodedRunId = [System.Net.WebUtility]::HtmlEncode([string]$report.RunId)
     $profileRows = foreach ($serverProfile in $profiles) {
+        $peerGroupText = if ($serverProfile.PeerGroupStatus -eq 'Comparable') {
+            "$($serverProfile.PeerGroupId): $($serverProfile.PeerGroupDimensions.OperatingSystemVersion), $($serverProfile.PeerGroupDimensions.ModelModeFamily), $($serverProfile.PeerGroupDimensions.CompatibilityFamily), $($serverProfile.PeerGroupDimensions.ModelScale)"
+        }
+        else {
+            'Not comparable: required peer metadata is unavailable'
+        }
+        $peerMetricChecks = @(
+            foreach ($check in $serverProfile.OutlierChecks) {
+                if ($check.Status -eq 'Outlier') {
+                    "$($check.Metric): OUTLIER"
+                }
+                elseif ($check.Status -eq 'NotEvaluated') {
+                    "$($check.Metric): not evaluated ($($check.ReasonCode))"
+                }
+            }
+        )
+        if ($peerMetricChecks.Count -eq 0) {
+            $peerMetricChecks = @('No outliers among evaluated metrics')
+        }
         $cells = @(
             $serverProfile.ServerId, $serverProfile.InstanceId, $serverProfile.Platform, $serverProfile.CompletenessStatus,
+            $peerGroupText, ($peerMetricChecks -join '; '),
             ($serverProfile.MissingKinds -join ', '), $serverProfile.TriageStatus, $serverProfile.Score,
             $serverProfile.HostMetrics.LogicalProcessorCount, $serverProfile.HostMetrics.MemoryBytes,
             $serverProfile.ModelInventoryStatus, $serverProfile.ModelMetrics.ModelCount, $serverProfile.ModelMetrics.TableCount,
@@ -456,8 +664,8 @@ function New-SsasHealthEstateComparisonReport {
 <title>Estate comparison $encodedRunId</title>
 <style>body{font:15px system-ui,sans-serif;max-width:1400px;margin:2rem auto;padding:0 1rem;color:#17212b}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{border:1px solid #ccd4dc;padding:.45rem;text-align:left}th{background:#edf2f7}.notice{padding:1rem;background:#fff4d6}</style></head>
 <body><h1>Estate comparison</h1><p>Run: $encodedRunId; servers: $($profiles.Count)</p>
-<p class="notice">Descriptive comparison only. Missing values are not zero, and this report does not certify health or recommend configuration changes.</p>
-<h2>Server profiles</h2><table><thead><tr><th>Server</th><th>Instance</th><th>Platform</th><th>Completeness</th><th>Missing evidence</th><th>Triage</th><th>Score</th><th>Logical processors</th><th>Memory bytes</th><th>Model inventory</th><th>Models</th><th>Tables</th><th>Measures</th><th>Partitions</th><th>Relationships</th></tr></thead><tbody>$($profileRows -join "`n")</tbody></table>
+<p class="notice">Descriptive comparison only. Outlier checks use Tukey fences at 1.5 times the IQR and require at least four available peer values. Flags are review signals, not faults or health verdicts. Missing values and unavailable peer metadata remain unknown; they are not zero.</p>
+<h2>Server profiles</h2><table><thead><tr><th>Server</th><th>Instance</th><th>Platform</th><th>Completeness</th><th>Peer group</th><th>Outlier checks</th><th>Missing evidence</th><th>Triage</th><th>Score</th><th>Logical processors</th><th>Memory bytes</th><th>Model inventory</th><th>Models</th><th>Tables</th><th>Measures</th><th>Partitions</th><th>Relationships</th></tr></thead><tbody>$($profileRows -join "`n")</tbody></table>
 <h2>Observed metric ranges</h2><table><thead><tr><th>Metric</th><th>Unit</th><th>Observed</th><th>Missing</th><th>Minimum</th><th>Median</th><th>Maximum</th></tr></thead><tbody>$($summaryRows -join "`n")</tbody></table>
 </body></html>
 "@

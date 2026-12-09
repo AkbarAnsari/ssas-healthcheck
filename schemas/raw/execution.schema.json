@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/raw/execution.schema.json",
+  "title": "Execution tracking snapshot (execution.json)",
+  "description": "Operational, identity-bearing document. It is never part of an evidence package; shareable copies use opaque aliases.",
+  "type": "object",
+  "required": ["SchemaVersion", "WorkflowId", "WorkflowType", "RunId", "ExecutionHost", "CreatedAtUtc", "LastUpdatedAtUtc", "LastEventSequence", "CurrentAttemptId", "Status", "Attempts", "Recovery"],
+  "properties": {
+    "SchemaVersion": { "const": "1.0.0" },
+    "WorkflowId": { "$ref": "#/$defs/workflowId" },
+    "WorkflowType": { "enum": ["Estate", "Direct", "Offline", "Operation"] },
+    "RunId": { "$ref": "#/$defs/nullableSafeId" },
+    "ExecutionHost": { "type": ["string", "null"], "maxLength": 255 },
+    "CreatedAtUtc": { "$ref": "#/$defs/timestamp" },
+    "LastUpdatedAtUtc": { "$ref": "#/$defs/timestamp" },
+    "LastEventSequence": { "type": "integer", "minimum": 1 },
+    "CurrentAttemptId": { "$ref": "#/$defs/attemptId" },
+    "Status": { "$ref": "#/$defs/status" },
+    "Attempts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["AttemptId", "AttemptNumber", "Reason", "PreviousAttemptId", "StartedAtUtc", "EndedAtUtc", "LastEventAtUtc", "Status", "Detail", "Root"],
+        "properties": {
+          "AttemptId": { "$ref": "#/$defs/attemptId" },
+          "AttemptNumber": { "type": "integer", "minimum": 1 },
+          "Reason": { "enum": ["Initial", "Resume", "Retry"] },
+          "PreviousAttemptId": { "oneOf": [{ "$ref": "#/$defs/attemptId" }, { "type": "null" }] },
+          "StartedAtUtc": { "$ref": "#/$defs/timestamp" },
+          "EndedAtUtc": { "$ref": "#/$defs/nullableTimestamp" },
+          "LastEventAtUtc": { "$ref": "#/$defs/timestamp" },
+          "Status": { "$ref": "#/$defs/status" },
+          "Detail": { "enum": ["Complete", "Compacted"] },
+          "Root": { "oneOf": [{ "$ref": "#/$defs/node" }, { "type": "null" }] }
+        },
+        "additionalProperties": false
+      }
+    },
+    "Recovery": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["Sequence", "TimestampUtc", "Kind", "AttemptId", "DiscardedByteCount", "Reason"],
+        "properties": {
+          "Sequence": { "type": "integer", "minimum": 1 },
+          "TimestampUtc": { "$ref": "#/$defs/timestamp" },
+          "Kind": { "enum": ["AttemptInterrupted", "JournalTailDiscarded", "SnapshotRebuilt"] },
+          "AttemptId": { "oneOf": [{ "$ref": "#/$defs/attemptId" }, { "type": "null" }] },
+          "DiscardedByteCount": { "type": ["integer", "null"], "minimum": 0 },
+          "Reason": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]{2,63}$" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "workflowId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+    "attemptId": { "type": "string", "pattern": "^at-[0-9a-f]{12}$" },
+    "nullableSafeId": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+    "timestamp": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "nullableTimestamp": { "type": ["string", "null"], "pattern": "(Z|\\+00:00)$" },
+    "status": { "enum": ["Pending", "Running", "Succeeded", "Partial", "Failed", "Cancelled", "Skipped", "NotApplicable", "Interrupted"] },
+    "node": {
+      "type": "object",
+      "required": ["SchemaVersion", "WorkflowId", "AttemptId", "NodeId", "ParentNodeId", "NodeType", "OperationCode", "ActivityName", "Ordinal", "RunId", "ServerId", "InstanceId", "ExecutionHost", "Target", "StartedAtUtc", "EndedAtUtc", "LastUpdatedAtUtc", "DurationMs", "Status", "Mandatory", "AggregationMode", "Progress", "Failure", "StatusReasonCode", "Association", "EvidenceCompleteness", "HealthTriage", "Children"],
+      "properties": {
+        "SchemaVersion": { "const": "1.0.0" },
+        "WorkflowId": { "$ref": "#/$defs/workflowId" },
+        "AttemptId": { "$ref": "#/$defs/attemptId" },
+        "NodeId": { "type": "string", "pattern": "^n-[0-9]{5}$" },
+        "ParentNodeId": { "type": ["string", "null"], "pattern": "^n-[0-9]{5}$" },
+        "NodeType": { "enum": ["Workflow", "ServerScope", "Action", "Activity", "Subactivity"] },
+        "OperationCode": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]*(\\.[A-Za-z0-9]+){0,5}$" },
+        "ActivityName": { "type": "string", "maxLength": 255, "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._:()/#-]{0,254}$" },
+        "Ordinal": { "type": "integer", "minimum": 1 },
+        "RunId": { "$ref": "#/$defs/nullableSafeId" },
+        "ServerId": { "$ref": "#/$defs/nullableSafeId" },
+        "InstanceId": { "type": ["string", "null"], "pattern": "^instance-[0-9]{4,6}$" },
+        "ExecutionHost": { "type": ["string", "null"], "maxLength": 255 },
+        "Target": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["HostName", "SsasInstance", "SqlInstance"],
+              "properties": {
+                "HostName": { "type": ["string", "null"], "maxLength": 255 },
+                "SsasInstance": { "type": ["string", "null"], "maxLength": 255 },
+                "SqlInstance": { "type": ["string", "null"], "maxLength": 255 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "StartedAtUtc": { "$ref": "#/$defs/nullableTimestamp" },
+        "EndedAtUtc": { "$ref": "#/$defs/nullableTimestamp" },
+        "LastUpdatedAtUtc": { "$ref": "#/$defs/timestamp" },
+        "DurationMs": { "type": ["integer", "null"], "minimum": 0 },
+        "Status": { "$ref": "#/$defs/status" },
+        "Mandatory": { "type": "boolean" },
+        "AggregationMode": { "enum": ["Independent", "Sequential"] },
+        "Progress": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["Completed", "Total", "Unit", "Percent"],
+              "properties": {
+                "Completed": { "type": "integer", "minimum": 0 },
+                "Total": { "type": ["integer", "null"], "minimum": 0 },
+                "Unit": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9 ]{0,31}$" },
+                "Percent": { "type": ["number", "null"], "minimum": 0, "maximum": 100 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "Failure": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["Category", "ReasonCode", "Explanation", "ExceptionType"],
+              "properties": {
+                "Category": { "enum": ["Validation", "Authorization", "Timeout", "Storage", "Privacy", "Integrity", "Dependency", "Connectivity", "Tracking", "Operation", "Unknown"] },
+                "ReasonCode": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9]{2,63}$" },
+                "Explanation": { "type": "string", "maxLength": 300 },
+                "ExceptionType": { "type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_.]{0,199}$" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "StatusReasonCode": { "type": ["string", "null"], "pattern": "^[A-Z][A-Za-z0-9]{2,63}$" },
+        "Association": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["Kind", "PreviousAttemptId", "PreviousNodeId"],
+              "properties": {
+                "Kind": { "enum": ["Resume", "Retry"] },
+                "PreviousAttemptId": { "$ref": "#/$defs/attemptId" },
+                "PreviousNodeId": { "type": "string", "pattern": "^n-[0-9]{5}$" }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["Kind", "WorkflowId"],
+              "properties": {
+                "Kind": { "enum": ["Workflow", "Activity"] },
+                "WorkflowId": { "type": "string", "maxLength": 255 },
+                "WorkflowVersion": { "type": "string", "maxLength": 32 },
+                "ActivityId": { "type": "string", "maxLength": 64 },
+                "Attempt": { "type": "integer", "minimum": 1 },
+                "Idempotency": { "enum": ["Idempotent", "ResumeSkipOnly", "NonIdempotent"] }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "EvidenceCompleteness": { "enum": ["Complete", "Incomplete", null] },
+        "HealthTriage": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["Healthy", "Review", "DeepDive", "Incomplete"],
+              "properties": {
+                "Healthy": { "type": "integer", "minimum": 0 },
+                "Review": { "type": "integer", "minimum": 0 },
+                "DeepDive": { "type": "integer", "minimum": 0 },
+                "Incomplete": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "Children": { "type": "array", "items": { "$ref": "#/$defs/node" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "Status": { "const": "Failed" } } }, "then": { "properties": { "Failure": { "type": "object" } } } },
+        { "if": { "properties": { "Status": { "enum": ["Pending", "Running"] } } }, "then": { "properties": { "EndedAtUtc": { "type": "null" } } } }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

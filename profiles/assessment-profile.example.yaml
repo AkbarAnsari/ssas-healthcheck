@@ -1,8 +1,0 @@
-ProfileVersion: "1.0.0"
-Description: "Illustrative baseline profile; the runtime does not load profile files."
-RequiredEvidenceKinds:
-  - ssas/dmv
-  - ssas/model
-  - host
-AzureRequiredEvidenceKinds:
-  - azure

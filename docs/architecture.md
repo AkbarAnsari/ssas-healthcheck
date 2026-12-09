@@ -1,69 +1,191 @@
-# Architecture and implementation plan
+# Architecture
 
-## Current delivery plan
+## Overview
 
-1. Establish package, inventory, evidence, and canonical contracts; document threat boundaries and add test/CI foundations.
-2. Deliver a synthetic two-server offline pilot: create/verify manifests, check completeness, normalize, apply reviewed data-only rules, determine conservative triage, and render reports.
-3. Implement approved live collectors and their mocks/safety tests.
-4. Extend diagnostics with offline, descriptive Deep Dive PerfMon summaries, explicitly approved bounded metadata-only XEvents collection, and non-causal timestamp associations.
-5. Add advanced analysis, report pack, estate-scale behavior, and release handoff.
+SSAS Health Check exposes its capabilities as advanced functions in the
+`SSAS.HealthCheck` PowerShell module. Public commands return structured objects
+and provide comment-based help; script entry points wrap module functionality
+without duplicating assessment logic.
 
-Direct collection currently supports SSAS DMV rowsets, Windows host CIM evidence, a one-second Windows performance counter snapshot, optional bounded Deep Dive PerfMon time-series capture, optional SQL Agent metadata from fixed read-only `msdb` queries, opt-in Azure VM/Monitor evidence, and explicitly approved SSAS and SQL Server XEvents. XEvents use fixed event allowlists, temporary ring buffers, bounded duration and output, metadata-only persisted fields, cooperative cancellation, unique session ownership, and explicit cleanup failure reporting. Azure capture uses fixed ARM GET endpoints, a seven-metric allowlist, a resource ID that must match the AzureVM inventory row, explicit approval, and an in-memory SecureString token. Azure VM and metric artifacts have strict schemas and are cross-checked against package provenance during import. Both one-server and estate runners support Azure capture; estate collection selects only AzureVM rows, validates every resource ID and the metrics window before starting, and never writes the token to package or resume state. ZIP archive import stages package contents in quarantine and verifies them before returning a package path. The sequential one-server runner requires explicit targets to enable SQL Agent or XEvents. The estate runner processes inventory rows sequentially through the baseline collector set, records server-level checkpoints, and creates one final manifest and assessment.
+Direct collection and offline import converge on the same verified evidence
+package and assessment pipeline. Collection is separate from interpretation:
+raw evidence establishes provenance, normalized outputs are derived data, and
+reports are candidates for human review.
 
-## Data flow
+## Processing flow
 
 ```text
-Customer-approved read-only exports
-          |
-          v
-EvidencePack (raw files unchanged) --> manifest.json (relative path + SHA-256)
-          |
-          v
-Offline package validation --> completeness (incomplete cannot be Healthy)
-          |
-          v
-Verified raw evidence --> canonical evidence 1.0.0 --> explicit server partitions --> server-bound rules --> findings/recommendations --> triage
-          |
-          v
-CSV / JSON / HTML reports (Deep Dive also verifies raw captures)
+Explicitly approved targets               Compatible pre-collected evidence
+            |                                          |
+            v                                          v
+   Allowlisted collectors                  Offline sealer / ZIP quarantine
+            |                                          |
+            +------------> Evidence package <----------+
+                                  |
+                      Paths, hashes, schemas, privacy,
+                      inventory and collector outcomes
+                                  |
+                        Canonical evidence and
+                        limited model projection
+                                  |
+                     Verified per-server partitions
+                                  |
+                      Completeness and typed data-only rules
+                                  |
+                      Triage, findings, recommendations
+                                  |
+                          JSON / CSV / HTML reports
 ```
 
-## Repository layout
+The offline baseline appends minimal lifecycle records under
+`logs\assessment.jsonl`. Logs and estate checkpoints are operational outputs
+outside the evidence manifest; they are not signed audit trails.
 
-- `src/SSAS.HealthCheck/Public/` contains the module's collector, orchestration, ingestion, normalization, rule, triage, and reporting entry points; `Private/` contains shared implementation, including correlation.
-- `queries/`, `profiles/`, and `config/` hold reviewed query catalogs, an illustrative YAML profile, inventory templates, and declarative rule data. Neither example profile is currently loaded by the runtime.
-- `schemas/` holds versioned package, canonical, rule, raw-evidence, and report contracts. `tests/` contains unit, safety, contract, and synthetic golden-evidence tests alongside existing integration tests.
-- `docs/`, `tools/`, and `.github/workflows/` hold operational guidance, local checks, and Windows CI.
+## Components
 
-The logical package layout is `package.json`, `manifest.json`, `inventory.csv`, `runs/<RunId>/<ServerId>/`, `normalized/<SchemaVersion>/`, `reports/`, and `logs/`. Baseline orchestration appends minimal JSONL records under `logs/`; these are operational output excluded from the evidence manifest. The JSONL records have no free-text, paths, credentials, exception details, or raw payloads.
+| Component | Responsibility |
+|---|---|
+| Public functions | Collection, orchestration, import, normalization, rules, triage, and reporting |
+| Private helpers | Shared validation, privacy controls, server partitioning, projections, and report generation |
+| Query catalogs | Fixed DMV rowsets, performance counters, and SQL Agent query identifiers |
+| Configuration | Evidence requirements, privacy allowlists, and declarative coverage rules |
+| Schemas | Versioned package, manifest, raw, canonical, rule, and report contracts |
+| Repository validation | Retained product tests and CI; normal development validation uses a single-server offline smoke test |
 
-The direct runner invokes the approved SSAS, Windows host, and Windows performance counter collectors for one explicit server, optionally adds bounded Deep Dive PerfMon capture when explicitly approved, optionally invokes SQL Agent against a separately specified SQL Server instance, and optionally reads Azure VM/Monitor evidence for an inventory-matched AzureVM. Azure requests use per-call timeouts and cancellation checks between requests; the token is not written to evidence, manifests, status, or errors. The estate runner applies the baseline collector sequence to each inventory row and assesses the combined evidence once. With Azure approval, it passes the token only to AzureVM rows and propagates cancellation between servers; a cancelled in-progress server is checkpointed with its verified artifact snapshot so resume can safely reset it. Its `logs/estate-state.json` checkpoint records input hashes, per-server states, and artifact snapshots; it is operational metadata excluded from the evidence manifest. Resume requires unchanged RunId, inventory, rules, and server set. Successful server artifacts are skipped only after path, size, and hash verification. Partial or failed server trees are retried only after their snapshots verify; before retry, the existing manifest commitment is verified and removed, then the manifest is regenerated after collection. Unrecognized artifacts from an interrupted in-progress server are rejected rather than overwritten. An exclusive file lock prevents concurrent writers.
+The module loads only its installed public/private PowerShell files. Policies,
+catalogs, and schemas are resolved relative to the installed toolkit, never
+loaded as executable code from an evidence package. Use explicit command
+parameters and reviewed catalogs; illustrative assessment-profile files are
+not runtime settings.
 
-For multi-server packages, report publication adds a descriptive estate comparison derived from schema-validated canonical evidence, completeness, model inventory, and triage outputs. Canonical payloads and provenance are rechecked against manifest-verified raw files at each consumer boundary; the model inventory is recomputed from that canonical source before use. Source EvidenceIds and SHA-256 values must match the verified manifest, and each server-associated artifact must match its inventory server and instance alias. Direct and offline synthetic fixtures must produce equivalent semantic canonical records after collection-mode provenance is excluded. The report marks unavailable measurements as null and does not introduce thresholds, health conclusions, or recommendations. Single-server report behavior is unchanged.
+## Collection and orchestration
 
-Failed declarative rules generate evidence-linked findings and static recommendation text from the reviewed rule catalog. Rule operators remain a fixed allowlist; additional rule text is validated as string data, HTML-encoded in reports, protected against formula execution in CSV, and never interpreted as a command. Recommendations require human review and do not alter triage scores.
+The one-server runner collects fixed SSAS DMV, Windows CIM, configuration/log
+summaries and configured performance-counter evidence sequentially. Baseline
+sampling defaults to 600 seconds at 15-second intervals **per counter**, with
+counter series also collected sequentially; this is not a single synchronized
+ten-minute capture. Optional SQL Agent collection needs
+an explicit Database Engine target. Azure capture requires an approved AzureVM
+inventory entry, matching VM resource ID, and in-memory SecureString token.
+Azure collection uses bounded Azure Resource Manager REST reads rather than
+Az modules, so the toolkit does not need Azure modules or a persisted login.
+Bounded Deep Dive PerfMon is available through the one-server runner.
 
-Assessment consumers verify an explicit partition for every inventory server before evaluating rules. Completeness, RuleResults, triage, findings, and recommendations carry server identity and are deterministically checked against that partition's successful evidence and inventory instance alias. Rule results must contain the same reviewed rule set for every server. A cross-server EvidenceId, instance mismatch, missing server association, or changed downstream score fails closed before report publication. Scores, confidence, findings, and triage for one server are derived only from that server's verified partition.
+For SSAS discovery the collector issues XMLA `DISCOVER_SCHEMA_ROWSETS` to
+identify supported Discover rowsets before applying the fixed allowlist.
+`DBSCHEMA_TABLES` returns table metadata; it is not the discovery request.
+The [direct runbook](direct-mode-runbook.md#representative-lab-pilot) lists
+validation still required. Multidimensional and Tabular below compatibility
+level 1200, authoritative SLA sources, and the XEL intake format remain open
+decisions; this baseline does not claim support for them.
 
-An empty RuleResult `EvidenceIds` array is server-bound only when `EvidenceAssociation` is explicitly `ServerBoundMissingEvidence`, the referenced server is incomplete, and the rule did not pass. Legacy results without this explicit association or without `ServerId` are rejected, not interpreted as estate-wide findings. Completeness and evidence quality are verified before scores, confidence, Healthy decisions, or publishable triage.
+SSAS and SQL Server XEvents are separate, explicitly approved instrumentation.
+They use fixed metadata-only event allowlists, unique temporary sessions,
+bounded capture/output, and cleanup of only the session owned by the collector.
+They are not part of the read-only baseline guarantee.
 
-Offline import validates the package-to-manifest commitment, every listed artifact association/hash/size, and rejects unlisted package files other than package metadata and generated `normalized/`, `reports/`, and `logs/` outputs. ZIP import performs bounded preflight and extraction into a unique quarantine folder; the package verifier receives only the extracted package subdirectory. A verified result remains quarantined until the operator explicitly processes its returned `PackageRoot`.
+The estate runner processes inventory rows sequentially and assesses the
+combined package once. It supports optional SQL Agent, Azure, and XEvents
+collection, but does not expose the one-server Deep Dive PerfMon option.
+Its checkpoint binds the run to input hashes, server identities, and recorded
+artifact paths, sizes, and hashes.
 
-## Boundaries
+One-server runs do not resume. Estate resume verifies recorded artifacts before
+skipping successful servers or resetting partial/failed output for recollection.
+An existing seal is verified before reopening collection and regenerated
+afterward. Unexpected in-progress artifacts are rejected for operator review.
+An exclusive file lock prevents concurrent estate writers; resume is not a
+transactional rollback or a general evidence-editing mechanism.
 
-- Offline assessment processes an extracted verified directory; ZIP import first stages and verifies it in quarantine. Neither path executes imported content.
-- Evidence inputs are treated as untrusted data and never executed.
-- The package import path is validated, and every artifact hash/size is checked before normalization.
-- The report is a candidate assessment for CSA review, not certification or remediation.
-- Direct collection is limited to the implemented SSAS DMV, Windows host, baseline PerfMon, bounded Deep Dive PerfMon, optional SQL Agent, opt-in Azure VM/Monitor, and explicitly approved SSAS/SQL Server XEvents collectors plus the single-server and sequential estate runners. Deep Dive sampling is synchronous and cooperative cancellation cannot interrupt a running `Get-Counter` call. Azure REST requests are read-only, individually bounded to 30 seconds, and an in-flight request is not interrupted by the cancellation token. XEvents use fixed metadata-only event allowlists, 1 MiB in-memory targets, a five-minute capture cap, 30-second query timeouts, and finally-based cleanup of only the unique session created by that collector; in-flight calls are not interrupted by cancellation. Estate checkpoints do not make a run transactional: an interrupted in-progress server tree with unexpected output requires operator review.
-- Deep Dive reports are computed offline from manifest-verified raw captures. They expose descriptive statistics, same-server/same-run references, and XEvents counts in inclusive PerfMon windows. These associations do not compensate for clock skew, prove absence when captures are missing or partial, infer thresholds, diagnose health, or imply causality. Sequential direct collection may produce non-overlapping windows.
+Every public operation can optionally record hierarchical execution tracking
+(workflow, server scope, action, activity, subactivity) when given
+`-OperationalOutputRoot`. A parent workflow passes its execution scope to nested
+calls, so a direct or estate run is one workflow with no duplicate root runs, and
+package-wide steps (sealing, assessment) are not attributed to a server.
 
-## ADRs
+The public job interface allocates a daily per-root `JobId` and a
+`JobGuid`, and stores a `job.json` snapshot under `jobs\<JobId>`. Its first
+workflow journal is authoritative for job creation and state changes; replay
+does not depend on the snapshot. Allocation uses an exclusive lock and a daily
+counter, so the human-readable ID is unique within one operational root and
+the GUID distinguishes jobs from different roots. `Get-SsasHealthJob -JobId`
+reads the job and workflow history, and `-List` reads `jobs\index.jsonl`.
+Use `-List -Rebuild` to reconstruct a missing index, including for jobs created
+before indexing was introduced. `Invoke-SsasHealthWorkflow` creates jobs for
+`BaselineAssessment` (estate collection) and `BaselineAssessment.Offline`
+(sealed-package assessment). The installed definitions are validated data:
+activities resolve to built-in adapters and dependencies are checked for
+missing nodes and cycles. Each baseline currently delegates to one existing
+command; existing entry points are unchanged. Public commands create, start,
+query status/history, cooperatively stop, and resume jobs. Cancellation is
+observed at a safe execution boundary rather than pre-empting a collector. A job marked
+`Interrupted` requires an actual interrupted prior attempt; a successful job
+requires a finished successful workflow and no unfinished mandatory nodes.
+Tracking uses an append-only journal plus an atomically replaced snapshot under
+a directory outside the evidence package; see the
+[data model](data-model.md#execution-tracking).
 
-- [ADR-0001: Module-first PowerShell interface](adr/0001-module-first-interface.md)
-- [ADR-0002: Extracted evidence directories only](adr/0002-extracted-evidence-only.md)
-- [ADR-0003: Versioned generic canonical evidence](adr/0003-canonical-evidence-v1.md)
-- [ADR-0004: Minimal structured assessment logging](adr/0004-assessment-logging.md)
-- [ADR-0005: Evidence capabilities and collection status](adr/0005-evidence-contract-and-status.md)
-- [ADR-0006: Canonical data integrity and parity](adr/0006-canonical-data-integrity-and-parity.md)
-- [ADR-0007: Server-isolated assessment](adr/0007-server-isolated-assessment.md)
+## Integrity and server isolation
+
+Import verifies the package-to-manifest commitment and every artifact's safe
+relative path, size, hash, identity, schema, privacy metadata, and source outcome.
+Unlisted package files are rejected outside the designated generated-output
+directories. Hashes detect modification; they do not authenticate the exporter.
+
+Canonical evidence is re-derived from verified raw inputs at consumer
+boundaries. Persisted model inventory is recomputed before estate reporting.
+Editing normalized files cannot legitimately change rule or report inputs.
+Direct and offline synthetic fixtures are checked for semantic parity while
+retaining collection-mode provenance.
+
+Assessment partitions are bound to inventory `ServerId` and `InstanceId`.
+Each server receives the same reviewed rules. Rule results, completeness,
+triage, findings, and recommendations are validated against that server's
+evidence; cross-server or unknown associations fail closed. Empty evidence
+lists are never estate-wide wildcards.
+
+Missing or unsuccessful required evidence yields `Incomplete` before any
+Healthy decision or score. A server is `Healthy` only when its evidence is
+complete and a technical (non-`EvidenceQuality`) rule was evaluated; evidence
+coverage alone is `Incomplete` (`NoTechnicalRulesEvaluated`).
+Findings arise only from failed declarative rules.
+Recommendations are static, non-executable review guidance and do not alter
+triage scores. See the [data model](data-model.md) for precise contracts.
+
+## Operational boundaries
+
+- Imported evidence is untrusted data and is never executed.
+- Directory import verifies in place without rewriting raw evidence. ZIP import
+  performs bounded extraction into quarantine; rejected packages remain isolated.
+- Collection and sealing write new package artifacts; assessment writes derived
+  normalized, report, and log files. Verified estate retry is the documented
+  exception that can reset partial collection output.
+- Cancellation is cooperative. In-flight synchronous counter queries cannot be
+  interrupted by the cancellation token; Azure and XEvents calls have
+  30-second request/query timeouts.
+- Estate comparisons and Deep Dive statistics are descriptive. Timestamp
+  associations do not correct clock skew, prove absence, or establish causality;
+  sequential captures may not overlap.
+- Synthetic tests do not establish live compatibility, performance capacity, or
+  operational acceptance.
+
+Use the [direct runbook](direct-mode-runbook.md),
+[offline guide](offline-export-guide.md), and [safety guidance](safety.md)
+for operating procedures.
+
+## Additional analytical layers
+
+`normalized\2.0.0\canonical-entities.json` projects verified raw evidence into
+source-linked entity collections. Typed rules use only the installed field
+allowlist; expressions and arbitrary scripts are forbidden. The shipped
+configuration/model rules check field existence, not tuning thresholds. Empty
+or unsupported collections never establish that the corresponding technical
+domain has been assessed.
+
+`Invoke-SsasHealthDiagnosticCorrelation` consumes those entities and processing
+history to emit confidence-bounded overlap observations. Its clock-skew input
+is an uncertainty allowance, not a measured correction, and it does not
+establish blocking direction or root cause.
+`Publish-SsasHealthExecutiveSummary` emits separate execution, evidence and
+assessment statuses after the baseline. Both commands are explicit follow-up
+steps, not automatically scheduled services.

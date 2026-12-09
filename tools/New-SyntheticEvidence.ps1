@@ -4,6 +4,8 @@ Creates two clearly synthetic server fixtures and a sealed offline evidence pack
 .DESCRIPTION
 Writes only to a new/empty output location and never connects to a target.
 Fixture measurements and fixed timestamps are illustrative, not customer data.
+.PARAMETER SingleServer
+Creates only the OnPremises fixture for a small offline installation smoke test.
 .EXAMPLE
 .\tools\New-SyntheticEvidence.ps1 -OutputRoot .\out\SyntheticReview
 #>
@@ -11,6 +13,7 @@ Fixture measurements and fixed timestamps are illustrative, not customer data.
 param(
     [Parameter(Mandatory)]
     [string] $OutputRoot,
+    [switch] $SingleServer,
     [switch] $OmitOnPremModel,
     [switch] $OmitAzureEvidence
 )
@@ -33,6 +36,7 @@ $inventory = @(
         ServerId = 'SYN-AZURE-01'; InstanceId = 'instance-0002'; Platform = 'AzureVM'
     }
 )
+if ($SingleServer) { $inventory = @($inventory | Where-Object Platform -eq 'OnPremises') }
 $inventory | Export-Csv -LiteralPath (Join-Path $root 'inventory.csv') -Encoding utf8
 $package = [ordered]@{
     PackageSchemaVersion = '1.0.0'
@@ -169,6 +173,85 @@ foreach ($server in $inventory) {
             Failures = @()
         } | ConvertTo-Json -Depth 10 |
             Set-Content -LiteralPath (Join-Path $directory 'monitor-metrics.json') -Encoding utf8
+
+        [ordered]@{
+            SchemaVersion = '1.0.0'
+            RunId = $runId
+            ServerId = $server.ServerId
+            InstanceId = $server.InstanceId
+            CollectionMode = 'OfflineExport'
+            CaptureId = $captureId
+            EvidenceKind = 'azure'
+            CapturedAtUtc = $capturedAtUtc
+            Status = 'Succeeded'
+            Disks = @(
+                [ordered]@{
+                    DiskAlias = 'disk-001'
+                    Role = 'OperatingSystem'
+                    Lun = $null
+                    Caching = 'ReadWrite'
+                    DiskSizeGB = 128
+                    ManagedDisk = $true
+                    StorageAccountType = 'Premium_LRS'
+                    WriteAcceleratorEnabled = $false
+                    DiffDiskOption = $null
+                }
+            )
+            ErrorCode = $null
+        } | ConvertTo-Json -Depth 10 |
+            Set-Content -LiteralPath (Join-Path $directory 'disks.json') -Encoding utf8
+
+        [ordered]@{
+            SchemaVersion = '1.0.0'
+            RunId = $runId
+            ServerId = $server.ServerId
+            InstanceId = $server.InstanceId
+            CollectionMode = 'OfflineExport'
+            CaptureId = $captureId
+            EvidenceKind = 'azure'
+            CapturedAtUtc = $capturedAtUtc
+            Status = 'Succeeded'
+            Interfaces = @(
+                [ordered]@{
+                    InterfaceAlias = 'nic-001'
+                    Primary = $true
+                    AcceleratedNetworkingEnabled = $false
+                    IpForwardingEnabled = $false
+                    SubnetConfigured = $true
+                    PublicIpConfigured = $false
+                    NetworkSecurityGroupConfigured = $true
+                    Status = 'Succeeded'
+                }
+            )
+            Failures = @()
+            ErrorCode = $null
+        } | ConvertTo-Json -Depth 10 |
+            Set-Content -LiteralPath (Join-Path $directory 'network.json') -Encoding utf8
+
+        [ordered]@{
+            SchemaVersion = '1.0.0'
+            RunId = $runId
+            ServerId = $server.ServerId
+            InstanceId = $server.InstanceId
+            CollectionMode = 'OfflineExport'
+            CaptureId = $captureId
+            EvidenceKind = 'azure'
+            CapturedAtUtc = $capturedAtUtc
+            Status = 'Succeeded'
+            Extensions = @(
+                [ordered]@{
+                    ExtensionAlias = 'extension-001'
+                    Publisher = 'Synthetic.Publisher'
+                    Type = 'SyntheticExtension'
+                    Version = '1.0.0'
+                    AutoUpgradeMinorVersion = $false
+                    EnableAutomaticUpgrade = $false
+                    ProvisioningState = 'Succeeded'
+                }
+            )
+            ErrorCode = $null
+        } | ConvertTo-Json -Depth 10 |
+            Set-Content -LiteralPath (Join-Path $directory 'extensions.json') -Encoding utf8
     }
 }
 

@@ -1,5 +1,5 @@
 {
-  "PolicyVersion": "1.1.0",
+  "PolicyVersion": "1.2.0",
   "UnknownFieldAction": {
     "DirectCollection": "Remove",
     "OfflineEvidence": "Reject"
@@ -7,6 +7,22 @@
   "FreeFormTextAction": "Reject",
   "Pseudonymization": "RemoveSensitiveNamesAndUseOpaqueAliases",
   "RowsetFieldAllowlist": "rowset-field-allowlists-v1.json",
+  "SsasConfigSettings": [
+    { "Category": "Memory", "Name": "LowMemoryLimit", "Unit": "EngineDefined" },
+    { "Category": "Memory", "Name": "TotalMemoryLimit", "Unit": "EngineDefined" },
+    { "Category": "Memory", "Name": "HardMemoryLimit", "Unit": "EngineDefined" },
+    { "Category": "Memory", "Name": "VertiPaqMemoryLimit", "Unit": "EngineDefined" },
+    { "Category": "Memory", "Name": "QueryMemoryLimit", "Unit": "EngineDefined" },
+    { "Category": "Threads", "Name": "CoordinatorBuildMaxThreads", "Unit": "EngineDefined" },
+    { "Category": "Threads", "Name": "CoordinatorQueryMaxThreads", "Unit": "EngineDefined" },
+    { "Category": "Timeouts", "Name": "ServerTimeout", "Unit": "EngineDefined" },
+    { "Category": "Timeouts", "Name": "ExternalCommandTimeout", "Unit": "EngineDefined" },
+    { "Category": "Timeouts", "Name": "ExternalConnectionTimeout", "Unit": "EngineDefined" },
+    { "Category": "Timeouts", "Name": "ForceCommitTimeout", "Unit": "EngineDefined" },
+    { "Category": "Log", "Name": "MaxFileSizeMB", "Unit": "EngineDefined" },
+    { "Category": "Log", "Name": "MaxNumberOfLogFiles", "Unit": "EngineDefined" }
+  ],
+  "SsasConfigPathProperties": ["DataDir", "LogDir", "TempDir", "BackupDir"],
   "AllowedInventoryFields": ["ServerId", "InstanceId", "Platform"],
   "ContentDetectors": [
     { "Id": "PrivateKeyBlock", "Pattern": "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", "Severity": "Critical" },

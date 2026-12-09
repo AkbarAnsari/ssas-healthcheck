@@ -1,5 +1,5 @@
 {
-  "PolicyVersion": "1.1.0",
+  "PolicyVersion": "1.2.0",
   "Rowsets": [
     {
       "Name": "DBSCHEMA_CATALOGS",
@@ -98,8 +98,9 @@
     },
     {
       "Name": "TMSCHEMA_MODEL",
-      "AllowedFields": ["DefaultMode"],
+      "AllowedFields": ["CompatibilityLevel", "DefaultMode"],
       "FieldJustifications": {
+        "CompatibilityLevel": "Determines whether the model meets the reviewed TMSCHEMA capability threshold.",
         "DefaultMode": "Provides model storage mode for the derived model inventory."
       },
       "ReportFields": [],

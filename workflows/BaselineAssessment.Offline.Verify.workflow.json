@@ -1,0 +1,27 @@
+{
+  "SchemaVersion": "2.0.0",
+  "WorkflowId": "BaselineAssessment.Offline.Verify",
+  "WorkflowName": "BaselineAssessment.Offline.Verify",
+  "WorkflowVersion": "2.0.0",
+  "Description": "Re-run the idempotent offline assessment as an independent reusable workflow.",
+  "Parameters": {},
+  "Activities": [
+    {
+      "Id": "VerifyOffline",
+      "Uses": "Activity.AssessOffline",
+      "DependsOn": [],
+      "DependencyMode": "AllSucceeded",
+      "Parameters": {},
+      "RequiredCapabilities": [],
+      "Mandatory": true,
+      "TimeoutSeconds": 1800,
+      "MaxAttempts": 2
+    }
+  ],
+  "Dependencies": ["BaselineAssessment.Offline"],
+  "ExecutionPolicy": { "Mode": "Sequential", "MaxParallelism": 1 },
+  "TimeoutPolicy": { "DefaultSeconds": 1800, "OnTimeout": "CooperativeStop" },
+  "RetryPolicy": { "MaxAttempts": 2, "BackoffSeconds": 0, "RetryOn": ["Transient"] },
+  "FailurePolicy": { "Mode": "Stop" },
+  "RequiredCapabilities": ["FileSystem", "WorkflowEngine"]
+}

@@ -23,19 +23,22 @@
     "Failures"
   ],
   "properties": {
-    "SchemaVersion": { "const": "1.1.0" },
+    "SchemaVersion": { "enum": ["1.1.0", "1.2.0"] },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "const": "Direct" },
     "CaptureId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
     "CollectorName": { "const": "Get-SsasHealthWindowsDeepDivePerfMonEvidence" },
+    "CollectionMethod": { "enum": ["Get-Counter", "Logman"] },
+    "CounterProfile": { "enum": ["WindowsBaseline", "WindowsAndSSAS"] },
+    "Profile": { "type": "string" },
     "StartedAtUtc": { "type": "string", "format": "date-time" },
     "EndedAtUtc": { "type": "string", "format": "date-time" },
-    "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 300 },
+    "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 3600 },
     "SampleIntervalSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
-    "MaximumSampleRounds": { "type": "integer", "minimum": 2, "maximum": 301 },
-    "SampleRoundCount": { "type": "integer", "minimum": 1, "maximum": 301 },
+    "MaximumSampleRounds": { "type": "integer", "minimum": 2, "maximum": 3601 },
+    "SampleRoundCount": { "type": "integer", "minimum": 1, "maximum": 3601 },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
     "Counters": {
       "type": "array",
@@ -60,15 +63,39 @@
               "system-processor-queue",
               "physical-disk-read-latency",
               "physical-disk-write-latency",
-              "physical-disk-queue"
+              "physical-disk-queue",
+              "ssas-current-lock-waits",
+              "ssas-lock-waits-per-second",
+              "ssas-memory-usage-kb",
+              "ssas-quota-blocked",
+              "ssas-rows-read-per-second",
+              "ssas-current-processing-partitions",
+              "ssas-current-measure-group-queries",
+              "ssas-queries-answered-per-second",
+              "ssas-query-pool-busy-threads",
+              "ssas-query-pool-job-queue-length",
+              "ssas-system-errors-per-second",
+              "ssas-current-panic-mode"
             ]
           },
           "CounterPath": { "type": "string", "minLength": 1 },
-          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] },
+          "Unit": {
+            "enum": [
+              "Percent",
+              "Megabytes",
+              "PagesPerSecond",
+              "Count",
+              "Seconds",
+              "EventsPerSecond",
+              "Kilobytes",
+              "RowsPerSecond",
+              "QueriesPerSecond"
+            ]
+          },
           "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
-          "ExpectedSampleRounds": { "type": "integer", "minimum": 2, "maximum": 301 },
-          "SuccessfulSampleRounds": { "type": "integer", "minimum": 0, "maximum": 301 },
-          "ErrorCount": { "type": "integer", "minimum": 0, "maximum": 301 }
+          "ExpectedSampleRounds": { "type": "integer", "minimum": 1, "maximum": 3601 },
+          "SuccessfulSampleRounds": { "type": "integer", "minimum": 0, "maximum": 3601 },
+          "ErrorCount": { "type": "integer", "minimum": 0, "maximum": 3601 }
         },
         "additionalProperties": false
       }
@@ -95,15 +122,39 @@
               "system-processor-queue",
               "physical-disk-read-latency",
               "physical-disk-write-latency",
-              "physical-disk-queue"
+              "physical-disk-queue",
+              "ssas-current-lock-waits",
+              "ssas-lock-waits-per-second",
+              "ssas-memory-usage-kb",
+              "ssas-quota-blocked",
+              "ssas-rows-read-per-second",
+              "ssas-current-processing-partitions",
+              "ssas-current-measure-group-queries",
+              "ssas-queries-answered-per-second",
+              "ssas-query-pool-busy-threads",
+              "ssas-query-pool-job-queue-length",
+              "ssas-system-errors-per-second",
+              "ssas-current-panic-mode"
             ]
           },
-          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 300 },
+          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 3600 },
           "TimestampUtc": { "type": "string", "format": "date-time" },
           "SampleWindowSeconds": { "type": ["number", "null"], "exclusiveMinimum": 0 },
           "InstanceName": { "const": null },
           "Value": { "type": "number", "minimum": 0 },
-          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
+          "Unit": {
+            "enum": [
+              "Percent",
+              "Megabytes",
+              "PagesPerSecond",
+              "Count",
+              "Seconds",
+              "EventsPerSecond",
+              "Kilobytes",
+              "RowsPerSecond",
+              "QueriesPerSecond"
+            ]
+          }
         },
         "additionalProperties": false
       }
@@ -122,15 +173,33 @@
               "system-processor-queue",
               "physical-disk-read-latency",
               "physical-disk-write-latency",
-              "physical-disk-queue"
+              "physical-disk-queue",
+              "ssas-current-lock-waits",
+              "ssas-lock-waits-per-second",
+              "ssas-memory-usage-kb",
+              "ssas-quota-blocked",
+              "ssas-rows-read-per-second",
+              "ssas-current-processing-partitions",
+              "ssas-current-measure-group-queries",
+              "ssas-queries-answered-per-second",
+              "ssas-query-pool-busy-threads",
+              "ssas-query-pool-job-queue-length",
+              "ssas-system-errors-per-second",
+              "ssas-current-panic-mode"
             ]
           },
-          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 300 },
+          "SampleIndex": { "type": "integer", "minimum": 0, "maximum": 3600 },
           "ErrorCode": { "type": "string", "minLength": 1, "maxLength": 256 }
         },
         "additionalProperties": false
       }
     }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "SchemaVersion": { "const": "1.2.0" } } },
+      "then": { "required": ["Profile"] }
+    }
+  ],
   "additionalProperties": false
 }

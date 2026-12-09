@@ -24,6 +24,12 @@ function Test-SsasHealthEvidenceFreshness {
     .PARAMETER MaximumClockSkewMinutes
     Required maximum permitted future clock skew, in minutes.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Test-SsasHealthEvidenceFreshness -PackageRoot .\EvidencePack -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
     #>
@@ -37,11 +43,23 @@ function Test-SsasHealthEvidenceFreshness {
         [double] $MaximumAgeHours,
         [Parameter(Mandatory)]
         [ValidateRange(0, 1440)]
-        [double] $MaximumClockSkewMinutes
+        [double] $MaximumClockSkewMinutes,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
 
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Assess.Freshness'
+        Name = 'Check evidence freshness'
+        EvidenceRootParameter = 'PackageRoot'
+        RunIdFromPackageParameter = 'PackageRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
+    $nested = if ($operation) { @{ TrackingScope = $operation } } else { @{} }
+
     $root = Get-SsasHealthFullPath -Path $PackageRoot
-    $null = Import-SsasHealthOfflineEvidence -PackageRoot $root
+    $null = Import-SsasHealthOfflineEvidence -PackageRoot $root @nested
     $manifest = Read-SsasHealthJson -Path (Join-Path $root 'manifest.json')
     $now = [DateTimeOffset]::UtcNow
     $maximumAgeMinutes = $MaximumAgeHours * 60

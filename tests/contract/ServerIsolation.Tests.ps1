@@ -123,7 +123,8 @@ Describe 'Server-isolated assessment partitioning' {
         $originalRules | Set-Content -LiteralPath $ruleResultsPath -Encoding utf8
 
         $triage = Get-Content -LiteralPath $triagePath -Raw | ConvertFrom-Json -AsHashtable
-        ($triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Score = 0
+        $decision = $triage.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01'
+        $decision.Score = if ($null -eq $decision.Score) { 0 } elseif ($decision.Score -eq 1) { 2 } else { 1 }
         $triage | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $triagePath -Encoding utf8
         { Publish-SsasHealthHealthReport -PackageRoot $root } |
             Should -Throw '*triage decisions do not match their verified server partitions*'
@@ -202,6 +203,8 @@ Describe 'Server-isolated assessment partitioning' {
             -Raw | ConvertFrom-Json -AsHashtable
         ($onPremMissing.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status |
             Should -Be 'Incomplete'
+        ($onPremMissing.Decisions | Where-Object ServerId -eq 'SYN-AZURE-01').EvidenceComplete |
+            Should -BeTrue
         ($onPremMissing.Decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status |
             Should -Be 'Healthy'
 
@@ -210,6 +213,8 @@ Describe 'Server-isolated assessment partitioning' {
             -Raw | ConvertFrom-Json -AsHashtable
         ($azureMissing.Decisions | Where-Object ServerId -eq 'SYN-AZURE-01').Status |
             Should -Be 'Incomplete'
+        ($azureMissing.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').EvidenceComplete |
+            Should -BeTrue
         ($azureMissing.Decisions | Where-Object ServerId -eq 'SYN-ONPREM-01').Status |
             Should -Be 'Healthy'
     }

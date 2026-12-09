@@ -11,7 +11,8 @@ function Get-SsasHealthCanonicalArtifactPayload {
         [Parameter(Mandatory)]
         [string] $Path,
         [Parameter(Mandatory)]
-        [string] $RelativePath
+        [string] $RelativePath,
+        [string] $EvidenceId
     )
 
     $extension = [System.IO.Path]::GetExtension($Path).ToLowerInvariant()
@@ -20,6 +21,27 @@ function Get-SsasHealthCanonicalArtifactPayload {
     switch ($extension) {
         '.json' {
             $payload = Read-SsasHealthJson -Path $Path
+            if ($RelativePath -cmatch '^runs/[^/]+/[^/]+/deepdive/dmv-snapshots-[0-9a-f]{32}\.json$') {
+                if ([string]::IsNullOrWhiteSpace($EvidenceId)) {
+                    throw [System.IO.InvalidDataException]::new('DMV snapshot normalization requires a verified evidence ID.')
+                }
+                $payload.Snapshots = @(foreach ($sample in $payload.Samples) {
+                        [ordered]@{
+                            SnapshotId = "$EvidenceId-$($sample.SampleIndex)"
+                            EvidenceIds = @($EvidenceId)
+                            RunId = $payload.RunId
+                            ServerId = $payload.ServerId
+                            InstanceId = $payload.InstanceId
+                            CaptureId = $payload.CaptureId
+                            ParentCaptureId = $payload.ParentCaptureId
+                            SampleIndex = $sample.SampleIndex
+                            CapturedAtUtc = $sample.TimestampUtc
+                            ElapsedMilliseconds = $sample.ElapsedMilliseconds
+                            Rowsets = $sample.Rowsets
+                        }
+                    })
+                $null = $payload.Remove('Samples')
+            }
             $parseStatus = 'Parsed'
         }
         '.csv' {
@@ -136,26 +158,66 @@ function Test-SsasHealthCanonicalValueEqual {
         return $true
     }
 
+    if ($Expected.GetType() -eq $Actual.GetType()) {
+        if (($Expected -is [double] -or $Expected -is [float]) -and -not [double]::IsFinite($Expected)) {
+            return $false
+        }
+        return [object]::Equals($Expected, $Actual)
+    }
+
     $expectedIsNumber = $Expected -is [byte] -or $Expected -is [sbyte] -or
         $Expected -is [short] -or $Expected -is [ushort] -or
         $Expected -is [int] -or $Expected -is [uint] -or
         $Expected -is [long] -or $Expected -is [ulong] -or
         $Expected -is [float] -or $Expected -is [double] -or
-        $Expected -is [decimal]
+        $Expected -is [decimal] -or $Expected -is [bigint]
     $actualIsNumber = $Actual -is [byte] -or $Actual -is [sbyte] -or
         $Actual -is [short] -or $Actual -is [ushort] -or
         $Actual -is [int] -or $Actual -is [uint] -or
         $Actual -is [long] -or $Actual -is [ulong] -or
         $Actual -is [float] -or $Actual -is [double] -or
-        $Actual -is [decimal]
+        $Actual -is [decimal] -or $Actual -is [bigint]
     if ($expectedIsNumber -or $actualIsNumber) {
         if (-not ($expectedIsNumber -and $actualIsNumber)) {
             return $false
         }
-        return [decimal]$Expected -eq [decimal]$Actual
+        return Test-SsasHealthCanonicalNumberEqual -Expected $Expected -Actual $Actual
     }
 
     [object]::Equals($Expected, $Actual)
+}
+
+function Test-SsasHealthCanonicalNumberEqual {
+    param([object] $Expected, [object] $Actual)
+
+    $expectedFloating = $Expected -is [double] -or $Expected -is [float]
+    $actualFloating = $Actual -is [double] -or $Actual -is [float]
+    if ($expectedFloating -and $actualFloating) {
+        return [double]::IsFinite($Expected) -and [double]$Expected -eq [double]$Actual
+    }
+
+    if ($expectedFloating -or $actualFloating) {
+        $floating = if ($expectedFloating) { $Expected } else { $Actual }
+        $other = if ($expectedFloating) { $Actual } else { $Expected }
+        if (-not [double]::IsFinite($floating)) { return $false }
+        if ($other -is [decimal]) {
+            # Compare the float's round-trip JSON value without rounding it to 15 decimal digits.
+            $culture = [System.Globalization.CultureInfo]::InvariantCulture
+            $roundTrip = $floating.ToString('R', $culture)
+            $parsed = [decimal]0
+            return [decimal]::TryParse($roundTrip, [System.Globalization.NumberStyles]::Float, $culture, [ref]$parsed) -and
+                $parsed -eq $other -and
+                [double]::Parse($parsed.ToString('G29', $culture), $culture) -eq
+                [double]::Parse($roundTrip, $culture)
+        }
+        return [double]::IsInteger($floating) -and [bigint]::new([double]$floating) -eq [bigint]$other
+    }
+
+    if (($Expected -is [decimal] -and [decimal]::Truncate($Expected) -ne $Expected) -or
+        ($Actual -is [decimal] -and [decimal]::Truncate($Actual) -ne $Actual)) {
+        return $false
+    }
+    [bigint]$Expected -eq [bigint]$Actual
 }
 
 function Read-SsasHealthVerifiedCanonicalEvidence {
@@ -177,6 +239,8 @@ function Read-SsasHealthVerifiedCanonicalEvidence {
     if (-not (Test-Path -LiteralPath $canonicalFullPath -PathType Leaf)) {
         throw [System.IO.FileNotFoundException]::new("Canonical evidence file is missing: $canonicalFullPath")
     }
+
+
     if ((Get-Item -LiteralPath $canonicalFullPath -ErrorAction Stop).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
         throw [System.IO.InvalidDataException]::new('Canonical evidence cannot be a symbolic link or reparse point.')
     }
@@ -252,7 +316,8 @@ function Read-SsasHealthVerifiedCanonicalEvidence {
             }
         }
         $sourcePath = Join-Path $packageRoot ([string]$artifact.RelativePath)
-        $expectedPayload = Get-SsasHealthCanonicalArtifactPayload -Path $sourcePath -RelativePath ([string]$artifact.RelativePath)
+        $expectedPayload = Get-SsasHealthCanonicalArtifactPayload -Path $sourcePath `
+            -RelativePath ([string]$artifact.RelativePath) -EvidenceId ([string]$artifact.EvidenceId)
         if ([string]$record.ParseStatus -cne [string]$expectedPayload.ParseStatus -or
             -not (Test-SsasHealthCanonicalValueEqual -Expected $record.Payload -Actual $expectedPayload.Payload)) {
             throw [System.IO.InvalidDataException]::new("Canonical evidence payload does not match its verified source file: $($artifact.RelativePath)")
@@ -282,4 +347,43 @@ function Read-SsasHealthVerifiedCanonicalEvidence {
         EvidenceById = $evidenceById
         EvidenceByServer = $evidenceByServer
     }
+}
+
+function Read-SsasHealthVerifiedCanonicalEntitySet {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    $fullPath = Get-SsasHealthFullPath -Path $Path
+    if ([IO.Path]::GetFileName($fullPath) -cne 'canonical-entities.json' -or
+        [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($fullPath)) -cne '2.0.0') {
+        throw [IO.InvalidDataException]::new('Canonical entity path must be normalized/2.0.0/canonical-entities.json.')
+    }
+
+
+    $schema = Join-Path $PSScriptRoot '../../../schemas/canonical/canonical-entities-v2.schema.json'
+    if (-not (Test-Json -LiteralPath $fullPath -SchemaFile $schema -ErrorAction Stop)) {
+        throw [IO.InvalidDataException]::new('Canonical entity set does not match schema 2.0.0.')
+    }
+    $normalized = Split-Path -Parent (Split-Path -Parent $fullPath)
+    $v1Path = Join-Path $normalized '1.0.0/canonical-evidence.json'
+    $verified = Read-SsasHealthVerifiedCanonicalEvidence -CanonicalPath $v1Path
+    $expected = ConvertTo-SsasHealthCanonicalEntitySet -CanonicalEvidence $verified.Canonical -Manifest $verified.Manifest
+    $actual = Read-SsasHealthJson -Path $fullPath
+    $expected.GeneratedAtUtc = $actual.GeneratedAtUtc
+    if (-not (Test-SsasHealthCanonicalValueEqual -Expected $expected -Actual $actual)) {
+        throw [IO.InvalidDataException]::new('Canonical entity set does not match its verified source evidence.')
+    }
+    [pscustomobject]@{ EntitySet = $actual; VerifiedEvidence = $verified }
+}
+
+function Assert-SsasHealthEvidenceSizeBound {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Path, [Parameter(Mandatory)] [long] $MaximumBytes)
+
+    $usedBytes = [long]((Get-ChildItem -LiteralPath $Path -File -Recurse -Force -ErrorAction Stop |
+        Measure-Object -Property Length -Sum).Sum ?? 0)
+    if ($usedBytes -gt $MaximumBytes) {
+        throw [IO.InvalidDataException]::new("Offline evidence output exceeds the $MaximumBytes byte bound.")
+    }
+    $usedBytes
 }

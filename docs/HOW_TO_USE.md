@@ -1,284 +1,356 @@
-# HOW TO USE: offline review and controlled CSA validation
+# User guide
 
-## 1. Read this gate first
+## 1. Confirm scope and prerequisites
 
-**Current authorization: offline synthetic validation only. Handover and live
-execution remain blocked pending independent review, repository-owner licensing
-approval, and customer authorization for the exact candidate.**
+Use a reviewed source checkout pinned to the approved commit. Customer sharing
+requires owner licensing approval and independent review of the repository.
+Live collection also requires explicit customer authorization, approved targets
+and permissions, and representative lab validation. Neither `-Confirm`,
+approval switches, checksums, nor passing tests substitutes for these approvals.
 
-Building a ZIP, passing CI, `-Confirm`, and approval switches do not grant any of
-these approvals. This is not a production-ready release or a tuning/remediation
-tool. Do not use it to authorize a 17-server assessment, production Deep Dive,
-live cleanup, or operational acceptance.
+The shipped catalog has four evidence-quality checks and two
+configuration/model field-existence checks. These are not an SSAS tuning or
+comprehensive product-health assessment.
+The toolkit does not perform remediation, processing, service restarts, cache
+clearing, model edits, SQL Agent changes, or representative-query execution.
+Optional XEvents are temporary instrumentation and are not read-only.
 
-Start with [package details](PACKAGE_GUIDE.md), [safety](safety.md),
-[permissions](permissions.md), and [notices](../NOTICE.md). No open-source
-license has been selected; obtain owner permission before redistribution.
+Requirements:
 
-## 2. Prerequisites and trusted delivery
+- PowerShell 7.4 or later; use PowerShell 7.6 LTS for new deployments.
+  Windows PowerShell 5.1 is unsupported for the toolkit; the declared
+  minimum is not a certified platform-compatibility matrix.
+- Windows for live Windows/SSAS collection.
+- No additional modules for offline assessment.
+- For live SSAS commands, use the verified optional `SqlServer` pin in the
+  [dependency guide](dependency-verification.md). Verify lab compatibility
+  before live use; SQL Database Engine commands require separate approval.
+- Pester and PSScriptAnalyzer are development tools, not customer prerequisites.
 
-- Windows for live Windows/SSAS collection. The module declares PowerShell 7.2+
-  but that minimum is not a validated platform matrix. Earlier synthetic
-  validation used Windows PowerShell **Core** 7.6.10 and 7.7.0; Windows
-  PowerShell 5.1 is unsupported. Revalidate each new candidate.
-- Offline assessment needs only PowerShell/.NET. Tests require the exact
-  `Pester 5.7.1` and `PSScriptAnalyzer 1.24.0` pins in
-  [dependencies.lock.json](../dependencies.lock.json). Do not use a newer
-  automatically selected Pester.
-- Live DMV/SQL collectors need a separately approved Microsoft `SqlServer`
-  module exposing `Invoke-ASCmd`/`Invoke-Sqlcmd`. **No live-compatible version
-  is pinned or certified by this toolkit.** Have the customer/CSA approve and
-  validate one; do not install an unspecified latest version on a target.
-- Remote CIM and counters require reviewed connectivity/permissions. Counter
-  paths are English; remote counters use the current Windows identity.
-- Acquire dependencies through the organization's approved channel, with
-  signature/hash review. The toolkit does not download them during assessment.
+See [dependency verification](dependency-verification.md),
+[permissions](permissions.md), [safety](safety.md), and [notices](../NOTICE.md).
 
-On an isolated validation workstation, if an approved gallery is permitted:
+## 2. Verify and load the toolkit
 
-```powershell
-Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser
-Install-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Scope CurrentUser
-Import-Module Pester -RequiredVersion 5.7.1 -Force
-Import-Module PSScriptAnalyzer -RequiredVersion 1.24.0 -Force
-```
-
-For disconnected workstations, use approved offline module delivery instead.
-Do not bypass execution policy or publisher validation to make an import work.
-
-Before extracting a toolkit ZIP, compare `Get-FileHash -Algorithm SHA256` with
-the ZIP checksum received **through a separately trusted channel**. Retain the
-ZIP, checksum, candidate SHA, approval record, and test results. ZIP checksums
-and internal `SHA256SUMS.txt` detect changes; they do not prove authorship.
-
-Run commands from the extracted toolkit root using `pwsh -NoLogo -NoProfile`.
-Use absolute paths when calling from another working directory.
+Follow the [repository guide](REPOSITORY_GUIDE.md) to obtain the approved source
+and verify its commit identity. From the source root,
+start `pwsh -NoLogo -NoProfile`, then run:
 
 ```powershell
-Get-FileHash -LiteralPath .\ssas-healthcheck-0.1.0-review.zip -Algorithm SHA256
-# After independently verifying and extracting the trusted toolkit:
-.\tools\Test-HandoverPackage.ps1 -PackageRoot .
-Get-Content -LiteralPath .\HANDOVER.json -Raw
 Import-Module .\src\SSAS.HealthCheck\SSAS.HealthCheck.psd1 -Force -ErrorAction Stop
 Get-Command -Module SSAS.HealthCheck
-Get-Help Invoke-SsasHealthDirectBaseline -Full
+.\tools\Test-Dependencies.ps1 -RuntimeOnly
 ```
 
-Do not execute verification scripts supplied inside an **evidence** package.
-Use only a trusted toolkit; evidence packages are untrusted data.
+Keep all evidence, reports, private inventories and job state outside the
+source checkout. Use absolute paths when working outside the source root. Do not execute
+verification scripts or other content supplied inside an evidence package.
 
-## 3. Prove the offline installation first
+## 3. Run a synthetic offline assessment
 
-Use a new empty local output location with restricted permissions, never a
-customer collection directory. These commands do not connect to targets:
+Use a new local output location with restricted permissions, separate from
+customer evidence. These commands do not connect to live infrastructure:
 
 ```powershell
-.\tools\Test-Dependencies.ps1
-.\tools\Test-Contracts.ps1
-.\tools\Test-SensitiveData.ps1 -FilePath @(
-    Get-ChildItem . -File -Recurse | ForEach-Object FullName
-)
-$findings = @(Invoke-ScriptAnalyzer -Path .\src -Recurse -Severity Error,Warning)
-if ($findings.Count) { throw 'Static analysis failed.' }
-$tests = Invoke-Pester -Path .\tests -PassThru -Output Normal
-if ($tests.FailedCount -or $tests.SkippedCount -or
-    $tests.InconclusiveCount -or $tests.NotRunCount) { throw 'Tests did not fully pass.' }
-.\tools\New-SyntheticEvidence.ps1 -OutputRoot .\out\SyntheticReview
-$assessment = Invoke-SsasHealthBaseline -PackageRoot .\out\SyntheticReview `
+.\tools\New-SyntheticEvidence.ps1 -OutputRoot C:\SSAS-Work\SyntheticReview -SingleServer
+$assessment = Invoke-SsasHealthBaseline -PackageRoot C:\SSAS-Work\SyntheticReview `
     -RulesPath .\config\rules\baseline.json
 $assessment | Select-Object Status,Completeness
 ```
 
-The customer bundle contains all product tests, including privacy, tamper,
-status, direct/offline parity, and isolation cases. Repository-only CI/audit
-and packaging tests stay in source; their absence from this distribution is
-an explicit package boundary, not a skipped test. For the full repository
-closure workflow, see [release guidance](release-guidance.md).
+The complete generated example should return `Status = Succeeded` and
+`Completeness = Complete`. Open `C:\SSAS-Work\SyntheticReview\reports\assessment-review.html`
+and review the JSON/CSV outputs described in the [report guide](report-guide.md).
+Synthetic results do not validate live connectivity, permissions, or health.
 
-## 4. Prepare inventories and parameters
+### Preview one or multiple servers locally
 
-Two inventories serve different purposes:
-
-1. **Operator estate inventory**: keep outside evidence/output and source
-   control, in an access-controlled folder. Columns include `ServerId`,
-   `InstanceId`, `Platform`, `HostName`, `SSASInstance`, optional
-   `SqlAgentServer`, and `AzureResourceId` for approved Azure capture.
-   [inventory.template.csv](../config/inventory.template.csv) is its header
-   template, not an already-sanitized package inventory.
-2. **Evidence inventory**: exactly `ServerId,InstanceId,Platform`; runners write
-   opaque `instance-####` aliases and omit connection targets. Preserve this
-   copy once sealed.
-
-Use unique opaque IDs, not customer names/hostnames, for `ServerId` and `RunId`.
-`ServerId`/`RunId` accept 1-64 letters, digits, dot, underscore or hyphen,
-starting with a letter/digit. `Platform` is `OnPremises` or `AzureVM`.
-Never put credentials/tokens in either CSV. A synthetic operator example:
-
-```csv
-ServerId,InstanceId,Platform,HostName,SSASInstance,SqlAgentServer,AzureResourceId
-SYN-LAB-A,instance-0001,OnPremises,synthetic-a.example.invalid,synthetic-a.example.invalid\TABULAR,,
-SYN-LAB-B,instance-0002,AzureVM,synthetic-b.example.invalid,synthetic-b.example.invalid\TABULAR,,
-```
-
-Populate approved VM IDs privately before Azure opt-in. The `.invalid` targets
-above are non-runnable examples. `profiles/assessment-profile.example.yaml`
-and the JSON profile are **illustrations, not runtime settings**; neither
-runner accepts a profile path. Required capabilities are actually enforced by
-`config/evidence-requirements.json`. Do not edit that policy to force Healthy.
-
-## 5. Offline evidence workflow
-
-This consumes previously approved, privacy-minimized schema-valid outputs.
-It is **not** a customer-side collector for arbitrary SSMS exports.
-
-For a sealed directory, verify before assessing:
+No SSAS installation, VM, or credentials are needed to develop the offline
+assessment or run synthetic Pester tests. To also check how the estate runner
+reads a target list, use the [local example inventory](../config/inventory.local.example.csv)
+with `-WhatIf`. One data row selects one SSAS target; multiple rows select
+multiple targets. For a one-server preview, keep the header and one data row
+in a separate copy and pass that copy as `-InventoryPath`.
 
 ```powershell
-$evidence = (Resolve-Path .\EvidencePack).Path
-Import-SsasHealthOfflineEvidence -PackageRoot $evidence
-Test-SsasHealthEvidenceCompleteness -PackageRoot $evidence
-Invoke-SsasHealthBaseline -PackageRoot $evidence -RulesPath .\config\rules\baseline.json
+Invoke-SsasHealthEstateBaseline -InventoryPath .\config\inventory.local.example.csv `
+    -RunId local-preview -PackageRoot C:\SSAS-Work\LocalPreview `
+    -RulesPath .\config\rules\baseline.json -WhatIf
 ```
 
-For ZIP evidence, use bounded quarantine import, not blind extraction:
+The example targets are deliberately non-runnable. `HostName` identifies the
+Windows host and `SSASInstance` identifies the SSAS endpoint. The command's
+`-PackageRoot` selects where evidence and reports go; optional
+`-OperationalOutputRoot` selects a separate, access-controlled location for
+execution diagnostics. Neither directory is written during the preview.
+Keep real targets in a private inventory, and keep usernames, passwords,
+and tokens out of it. Use your approved Windows identity or pass a credential
+at runtime, such as `-SSASCredential (Get-Credential)` when needed. Each
+credential parameter is shared across the applicable targets in one estate
+invocation; use separate invocations for targets requiring different identities.
+
+For engine-specific validation, a supported Windows machine or a local Windows
+VM can host a non-production [SQL Server Developer edition with Analysis Services](https://learn.microsoft.com/en-us/analysis-services/analysis-services-features-by-edition).
+Start with one Tabular instance and a synthetic model. A second named instance
+can test multiple SSAS endpoints but does not replace testing on distinct
+Windows hosts or Azure. Synthetic tests and dry runs do not verify engine
+permissions, real XEvents fields, file rollover, or trace cleanup.
+
+### Customer installation check
+
+The verified source identity, successful module import, runtime-only dependency check
+and single-server synthetic assessment above form the installation smoke test.
+They need no live target, credentials or developer tools. Check the returned
+assessment object and generated files; do not treat lack of a PowerShell error
+as proof of technical health. Product tests remain in the source repository;
+running them is not required for customer offline assessment. The
+[repository guide](REPOSITORY_GUIDE.md#developer-and-ci-validation) describes
+the focused development check separately from full release validation.
+
+## 4. Prepare inventories
+
+Keep the target-bearing **operator inventory** outside evidence/output folders
+and source control. The [inventory template](../config/inventory.template.csv)
+contains the headers for estate collection:
+
+```csv
+ServerId,InstanceId,Platform,HostName,SSASInstance,AzureResourceId,Environment,Owner,Criticality,SlaProcessingWindow,TimeZone,SsasMode,ProcessingWindowStart,ProcessingWindowEnd,SqlAgentServer,SqlAgentTimeZoneId
+SYN-LAB-A,instance-0001,OnPremises,synthetic-a.example.invalid,synthetic-a.example.invalid\TABULAR,,Synthetic,Synthetic Owner,Tier-1,24x7,UTC,Tabular,01:00,05:00,synthetic-engine,UTC
+SYN-LAB-B,instance-0002,AzureVM,synthetic-b.example.invalid,synthetic-b.example.invalid\TABULAR,/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/synthetic/providers/Microsoft.Compute/virtualMachines/synthetic-b,Synthetic,Synthetic Owner,Tier-2,Business hours,UTC,Tabular,06:00,18:00,,
+```
+
+These are synthetic, non-runnable targets. Populate approved connection targets
+privately. `SqlAgentServer` explicitly selects the SQL Server Database Engine;
+`AzureResourceId` is required for approved Azure capture.
+`SqlAgentTimeZoneId` is specific to the `SqlAgentServer` endpoint and is not
+inferred from the SSAS host's `TimeZone`; use a Windows or IANA time-zone ID.
+When absent, SQL Agent local history is retained but its canonical UTC timestamps
+remain null. When supplied, it is retained in the SQL Agent evidence
+`HistoryWindow.TimeZoneId` and normalized processing-history source metadata so
+offline conversion is reproducible.
+SQL Agent history defaults to 30 calendar days and 5,000 rows per targeted
+server. Use `-SqlAgentHistoryStartDate` and `-SqlAgentHistoryEndDate` together
+for an inclusive SQL Server-local date range, and `-SqlAgentHistoryMaximumRows`
+to change the per-server cap (1 to 10,000). A reached cap is reported as truncated
+and `Partial`, not silently treated as a complete history.
+Optional operator-only context columns are `Environment`, `Owner`,
+`Criticality`, `SlaProcessingWindow`, `TimeZone`, `SqlAgentTimeZoneId`, `SsasMode`,
+`ProcessingWindowStart`, and `ProcessingWindowEnd`. Inventory context values are
+not copied to the evidence inventory, reports, or manifests; `SqlAgentTimeZoneId`
+is the exception only in the SQL Agent raw evidence and its normalized source
+metadata described above. The estate runner records a SHA-256 context fingerprint
+in package metadata and its operational checkpoint so a resumed run can detect
+context drift. Processing-window
+endpoints must be supplied together in 24-hour `HH:mm` form. The original
+inventory can be supplied as `AssessmentContextPath` to verify its fingerprint.
+Only the Tier-1 criticality modifier affects triage; other SLA/window context
+is not evaluated. Leave unknown values blank rather than infer them. Keep source
+inventory access-controlled because it contains owner and target identities.
+
+The sanitized **evidence inventory** contains exactly
+`ServerId,InstanceId,Platform`. Runners write opaque `instance-####` aliases and
+omit connection targets. Preserve this inventory once the package is sealed.
+
+Use unique opaque IDs, not customer names or hostnames, for `ServerId` and
+`RunId`. These IDs accept 1-64 letters, digits, dots, underscores, or hyphens,
+starting with a letter or digit. Start the pilot with `OnPremises` or `AzureVM`.
+`AzureAnalysisServices` is recognized for capability
+gating, but its live collectors remain `NotVerified`.
+Never put credentials or tokens in either inventory.
+
+Neither runner accepts an assessment-profile path. Required capabilities are enforced by
+`config\evidence-requirements.json`. Do not weaken that policy to force Healthy.
+
+## 5. Assess existing offline evidence
+
+Offline processing accepts compatible, privacy-minimized collector outputs,
+not arbitrary SSMS exports. For a sealed directory:
+
+```powershell
+$evidence = (Resolve-Path C:\SSAS-Work\EvidencePack).Path
+Import-SsasHealthOfflineEvidence -PackageRoot $evidence
+Test-SsasHealthEvidenceCompleteness -PackageRoot $evidence
+Invoke-SsasHealthBaseline -PackageRoot $evidence `
+    -RulesPath .\config\rules\baseline.json
+```
+
+For ZIP evidence, use bounded quarantine import:
 
 ```powershell
 Import-SsasHealthOfflineEvidenceArchive -ArchivePath .\EvidencePack.zip `
-    -QuarantineRoot .\quarantine -WhatIf
-# Execute the import only after approval to handle this evidence:
+    -QuarantineRoot C:\SSAS-Quarantine -WhatIf
 $import = Import-SsasHealthOfflineEvidenceArchive -ArchivePath .\EvidencePack.zip `
-    -QuarantineRoot .\quarantine
-if ($import.Status -ne 'Succeeded') { throw 'Do not process rejected quarantine content.' }
-Invoke-SsasHealthBaseline -PackageRoot $import.PackageRoot -RulesPath .\config\rules\baseline.json
+    -QuarantineRoot C:\SSAS-Quarantine
+if ($import.Status -ne 'Succeeded') {
+    throw 'Do not process rejected quarantine content.'
+}
+Invoke-SsasHealthBaseline -PackageRoot $import.PackageRoot `
+    -RulesPath .\config\rules\baseline.json
 ```
 
-The sealer creates metadata around an existing staged run and must not overwrite
-an already sealed package. Supply a separate three-column source inventory to
-create an aliased package copy, or an already-sanitized package inventory. Raw
-artifact identities must already match those aliases; sealing does not rewrite
-them. Missing outcome metadata/unknown fields fail closed. Follow the
-[offline guide](offline-export-guide.md); do not fabricate model or status files.
+Use the [offline evidence guide](offline-export-guide.md) when sealing staged
+outputs. Do not fabricate outcome metadata, rewrite raw identities, or reseal
+changed evidence to bypass validation.
 
-## 6. Direct workflow: future approved lab only
+## 6. Plan approved direct collection
 
-**Do not run live commands now.** The current permission is offline preparation
-only. Before any later approved lab run, agree on exact candidate, targets,
-window, least-privilege identities, output location, stop conditions, and
-reviewer. Check module compatibility on representative lab versions first.
-
-Start with the dry run below; `-WhatIf` does not prove permissions or
-compatibility. Never remove it as part of this offline task:
+Before any live run, record the candidate, targets, window, least-privilege
+identities, output location, stop conditions, and reviewer. Validate module
+compatibility on representative lab versions first. Start with a dry run:
 
 ```powershell
 Invoke-SsasHealthDirectBaseline -Server 'synthetic-a.example.invalid\TABULAR' `
     -ComputerName 'synthetic-a.example.invalid' -ServerId SYN-LAB-A `
-    -InstanceId instance-0001 -Platform OnPremises -RunId synthetic-lab-001 `
-    -PackageRoot .\out\LabA -RulesPath .\config\rules\baseline.json -WhatIf
+    -InstanceId instance-0001 -Platform OnPremises -RunId assessment-001 `
+    -PackageRoot C:\SSAS-Work\AssessmentA -RulesPath .\config\rules\baseline.json -WhatIf
 ```
 
-The runner collects DMV/CIM/baseline counters sequentially, seals a new
-`Direct` package, and invokes the same offline assessment. SQL Agent is disabled
-unless `-SqlAgentServer` names an explicitly approved separate Database Engine
-target. In-memory `SSASCredential`, `WindowsCredential`, and `SqlAgentCredential`
-have distinct purposes; remote counters use the current identity.
+Replace synthetic targets only with approved values. `-WhatIf` avoids collector
+calls and package creation; it does not prove permissions or compatibility.
+The one-server runner needs a new/empty output directory and does not resume.
+Use the [direct runbook](direct-mode-runbook.md) for credentials, optional SQL
+Agent/Azure capture, bounded diagnostics, cancellation, and estate procedures.
 
-For a future separately approved Azure VM lab, use `-Platform AzureVM`,
-`-ApproveAzureEvidence`, `-AzureResourceId $approvedVmId`, and
-`-AzureAccessToken $secureToken`. Obtain those variables through a reviewed
-mechanism, never a literal secret or transcript. The token must be a scoped
-SecureString for `https://management.azure.com/`. At most a 24-hour five-minute
-metric window is queried. Without Azure evidence an AzureVM baseline remains
-Incomplete. Low-level `Get-SsasHealthAzureVMEvidence` uses `-ApproveAzureRead`,
-not the runner's `-ApproveAzureEvidence`.
-
-## 7. Estate workflow and restart
-
-The estate command uses the operator CSV, creates a sanitized evidence inventory,
-processes rows sequentially, and checkpoints path/size/hash state per server:
+Estate collection uses the privately prepared operator CSV:
 
 ```powershell
 Invoke-SsasHealthEstateBaseline -InventoryPath .\private-input\estate.csv `
-    -RunId synthetic-estate-001 -PackageRoot .\out\EstateReview `
+    -RunId assessment-001 -PackageRoot C:\SSAS-Work\EstateReview `
     -RulesPath .\config\rules\baseline.json -WhatIf
 ```
 
-That file must exist for a dry run. Prepare it privately, not under the evidence
-package. For a future approved two-server run, add Azure opt-in/token only after
-the Azure row has an approved VM ID. This is not authorization for 17 servers.
+The inventory must exist even for a dry run. Estate `-Resume` requires unchanged
+inventory, rules, and run identity, plus matching recorded artifact hashes.
+Never hand-edit checkpoints or hashes. Authorization for one server or a lab
+does not authorize an estate-wide or production assessment.
 
-The one-server runner does not resume. Estate `-Resume` requires unchanged
-inventory/rules/run identity and matching recorded artifacts. Successful servers
-are skipped after verification; partial/failed server trees may be reset and
-recollected only by the approved runner after verification. Unexpected in-flight
-artifacts require inspection; do not hand-edit checkpoints or hashes. Resume
-is not a rollback. Preserve rejected artifacts for review.
+To see which server and operation ran, when, how far it progressed and why it
+failed, add `-OperationalOutputRoot <access-controlled folder outside the
+package>` to a direct, estate or individual command and read the result with
+`Get-SsasHealthExecutionStatus`. The files name real servers: keep them out of
+evidence packages, transfers and reports, and use `-Shareable` for diagnostics
+that leave your host. See the [direct runbook](direct-mode-runbook.md#track-execution-optional)
+and the [data model](data-model.md#execution-tracking) for status meanings,
+recovery and retention.
 
-## 8. Interpret outputs conservatively
+For an independently managed baseline, create a job, then start and query it:
+
+```powershell
+$job = New-SsasHealthJob -WorkflowName BaselineAssessment.Offline `
+    -PackageRoot C:\SSAS-Work\EvidencePack -RulesPath .\config\rules\baseline.json `
+    -OperationalOutputRoot C:\SSAS-Operations
+Start-SsasHealthJob -OperationalOutputRoot C:\SSAS-Operations -JobId $job.JobId
+Get-SsasHealthJobStatus -OperationalOutputRoot C:\SSAS-Operations -JobId $job.JobId
+Get-SsasHealthJobHistory -OperationalOutputRoot C:\SSAS-Operations -JobId $job.JobId
+```
+
+`Start-SsasHealthJob` runs synchronously in the calling PowerShell process; it
+is not a scheduler or Windows service. Use another approved session to query
+or request cancellation of an active job.
+`Stop-SsasHealthJob` writes a cooperative cancellation request. `Resume-SsasHealthJob`
+replays the journal and creates a new attempt after interruption. `New-SsasHealthJob`
+does not accept credentials; never put secrets into job names or path metadata.
+
+## 7. Review outputs conservatively
 
 ```text
 EvidencePack\
-  package.json               # package version/run and manifest commitment
-  manifest.json              # artifact identity, status, size, hash, privacy
-  inventory.csv              # sanitized server/instance/platform
-  runs\<RunId>\<ServerId>\    # minimized raw evidence, collector outcomes
-  normalized\1.0.0\           # canonical, completeness, rules, triage, findings
-  reports\                   # JSON/CSV/HTML derived outputs
-  logs\                      # lifecycle JSONL; estate checkpoints when used
+  package.json               Package version, run, manifest commitment
+  manifest.json              Artifact identity, status, size, hash, privacy
+  inventory.csv              Sanitized server, instance, platform
+  runs\<RunId>\<ServerId>\    Minimized evidence and collector outcomes
+  normalized\1.0.0\           Canonical and derived assessment documents
+  reports\                   JSON, CSV, and HTML review outputs
+  logs\                      Lifecycle records and estate state when applicable
 ```
 
-| State | Meaning / operator action |
-|---|---|
-| Succeeded | This collector/artifact passed its applicable validation; not a health certification. |
-| Partial | Some collection/source work failed or is incomplete; required evidence cannot be satisfied. |
-| Failed | Unusable source/operation; stop relying on it and investigate the safe failure record. |
-| Excluded | Explicit scope decision with a reason; cannot satisfy required evidence. |
-| NotApplicable | Recorded supported reason only; does not waive baseline required capabilities. |
-| Missing | Computed absence, not an on-disk success status. |
-| Complete | That server's required verified capabilities are satisfied; optional failures may still exist. |
-| Incomplete | Required evidence absent/ineligible; no score and never Healthy. |
+`Succeeded` means an operation passed its applicable checks, not that SSAS is
+healthy. `Complete` means that server's required evidence capabilities are
+satisfied; optional failures may still exist. Missing or unsuccessful required
+evidence yields `Incomplete`, no score, and Low confidence. Invalid schemas,
+privacy metadata, hashes, or identity associations are rejected.
 
-Triage is `Healthy`, `Review`, `DeepDive`, or `Incomplete`. The four current rules
-check evidence coverage, **not SSAS tuning or product health**. Healthy means
-only that applicable coverage rules passed. Review/DeepDive indicate existing
+Triage states are `Healthy`, `Review`, `DeepDive`, and `Incomplete`. Healthy
+requires complete evidence and at least one evaluated technical rule; evidence
+coverage alone is reported as `Incomplete` (`NoTechnicalRulesEvaluated`).
+Review/DeepDive indicate
 severity-based analyst attention; `DeepDive` does not start or authorize capture.
-Scores/confidence are preliminary deterministic labels, not probabilities.
-Read [report interpretation](report-guide.md) before sharing conclusions.
+Read the [report guide](report-guide.md) before sharing conclusions.
 
-Freshness is separate: supply agreed thresholds to
-`Test-SsasHealthEvidenceFreshness -MaximumAgeHours 24 -MaximumClockSkewMinutes 5`.
-Those numbers are examples, not customer policy. Unknown/stale timestamps do
-not automatically change the current triage calculation.
+The baseline does not automatically publish the optional executive and
+correlation reports. After baseline assessment:
 
-## 9. Deep Dive, XEvents, safety, and troubleshooting
+```powershell
+$evidence = 'C:\SSAS-Work\SyntheticReview'
+Invoke-SsasHealthDiagnosticCorrelation -PackageRoot $evidence -ClockSkewSeconds 15
+Publish-SsasHealthExecutiveSummary -PackageRoot $evidence
+```
 
-- Deep Dive PerfMon requires separate opt-in and approval, max five minutes,
-  bounded output; cancellation cannot interrupt a running counter request.
-- XEvents are **mutating instrumentation**, disabled by default. They create
-  temporary engine traces/sessions, then attempt cleanup only of owned objects.
-  Separate privileges and explicit `-ApproveXEventCapture` are required.
-  Cleanup failure blocks publication and requires an authorized DBA; never
-  improvise DROP/KILL/restart instructions. See the [direct runbook](direct-mode-runbook.md).
-- No remediation, processing, restart, cache clearing, model edits, SQL Agent
-  changes, representative-query execution, or inferred estate-wide approval.
-- On schema/version/privacy/hash/identity errors, stop, preserve the rejected
-  package unchanged, and correct the export process at the source. Never
-  reseal untrusted evidence to hide tampering.
-- If tests skip/fail, dependencies are unapproved, or targets differ from the
-  approved inventory, do not collect. See [troubleshooting](troubleshooting.md).
+`ClockSkewSeconds` is an assumed boundary allowance, not a measured clock
+correction. Missing processing/performance/DMV inputs stay explicit.
 
-## 10. Review return and cleanup
+If freshness is required, apply separately agreed thresholds:
 
-The next CSA should receive the candidate SHA, ZIP checksum via trusted channel,
-test counts and versions, approved scope/permissions, reviewer/authorization
-records, inventory **aliases**, completeness/missingness, and sanitized failure
-codes. Package and reports remain sensitive operational information despite
-minimization. Human-review the entire export before using the customer-approved
-transfer channel; no automatic upload is implemented.
+```powershell
+Test-SsasHealthEvidenceFreshness -PackageRoot $evidence `
+    -MaximumAgeHours 24 -MaximumClockSkewMinutes 5
+```
 
-Do not return tokens, credential objects, transcripts, original operator
-inventory, full exceptions, or raw source responses. Preserve raw evidence,
-quarantine rejections, and checkpoints under agreed retention. Stop collection
-before cleanup; never delete active evidence or engine objects by name pattern.
-Only remove explicitly identified disposable **synthetic** output after review.
-Bundle-build staging and verifier scratch directories are local, not customer
-infrastructure. Removing them grants no authority for live cleanup.
+The values are examples, not customer policy. Missing/legacy timestamps are
+`Unknown`; freshness does not automatically change triage or scores.
+
+## 8. Transfer, retain, and clean up
+
+Treat packages, reports, manifests, and operational state as potentially
+sensitive even after minimization. Have the assessment reviewer inspect the
+export, then use the customer-approved transfer channel; no automatic upload
+is implemented. Retain the candidate identifier, trusted checksums, tool/test
+results, scope and permission approvals, inventory aliases, completeness
+results, and sanitized failure codes.
+
+Do not transfer tokens, credential objects, transcripts, the original operator
+inventory, full exceptions, or unminimized source responses. Preserve raw
+evidence, rejected quarantine content, and checkpoints under agreed retention.
+Stop collection before cleanup. Remove only explicitly identified, approved
+disposable output; never delete active evidence or engine objects by name
+pattern. For failures, follow [troubleshooting](troubleshooting.md).
+
+## 9. Choose the correct command and options
+
+| Need | Entry point and key options |
+|---|---|
+| Verify source delivery | Compare `git rev-parse HEAD` and `git status --short` with the approved source/commit |
+| Verify customer runtime only | `tools\Test-Dependencies.ps1 -RuntimeOnly` |
+| Collect and assess one server | `Invoke-SsasHealthDirectBaseline`: `Server`, `ComputerName`, opaque identities, `Platform`, `RunId`, new `PackageRoot`, `RulesPath` |
+| Collect now, assess elsewhere | `Export-SsasHealthOfflineEvidence`: same core target/identity inputs, no `RulesPath`; inspect `CollectionStatus` separately from sealing `Status` |
+| Assess collected evidence | `Invoke-SsasHealthBaseline -PackageRoot <evidence> -RulesPath <reviewed rules>` |
+| Preview collection safely | Add `-WhatIf`; this proves parameter/shape checks only, not connectivity |
+| Alternate identities | `SSASCredential`, `WindowsCredential`, optional `SqlAgentCredential` supplied in memory |
+| SQL Agent history | Explicit `SqlAgentServer`, `SqlAgentTimeZoneId`, paired history dates and row cap |
+| Azure VM metadata/metrics | `ApproveAzureEvidence`, `AzureResourceId`, in-memory `AzureAccessToken`, paired UTC metric window |
+| Performance sampling overrides | Low-level `Get-SsasHealthWindowsPerfCounterEvidence`: `SamplingProfile`, `DurationSeconds`, `SampleIntervalSeconds`; see the profile guide |
+| Bounded extra capture | Separate Deep Dive/XEvent approvals, interval/duration/size options; see the direct runbook |
+| Job lifecycle | `New-`, `Start-`, `Stop-`, `Resume-SsasHealthJob`; `Get-SsasHealthJobStatus`, `Get-SsasHealthJobVisibility` |
+
+Use `Get-Command <command> -Syntax` and `Get-Help <command> -Full` against the
+installed module for exact parameter sets. `TrackingScope` is an internal
+parent-call parameter; do not construct it yourself.
+
+## 10. Upgrade, rollback and uninstall
+
+Keep versions in separate access-controlled source checkouts. Verify the
+approved commit and runtime, import it in a fresh process, and rerun the single-server smoke
+test before changing operator shortcuts. Do not overwrite a working install.
+Never mix module files, schemas or catalogs from different deliveries.
+
+For rollback, stop new work, wait for current owners to release job/capture
+locks, preserve evidence and journals, then select the prior toolkit in a fresh
+process. Jobs created by a newer version require compatibility review before
+older code resumes them; directory switching alone does not guarantee journal
+compatibility. Never edit journals to force rollback.
+
+Uninstall only after no process owns the toolkit or its operational root and
+owned XEvent/PerfMon resources are cleaned. Remove the explicitly selected
+toolkit/runtime directory; handle evidence and operational logs separately
+under the agreed retention policy. These procedures have not been
+field-validated on a locked-down customer host.

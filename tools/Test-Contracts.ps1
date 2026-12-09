@@ -4,7 +4,13 @@ Compiles installed schemas and validates synthetic end-to-end assessment outputs
 .DESCRIPTION
 Uses only local synthetic data, checks reviewed policy/catalog configuration,
 and removes its own temporary package. It never contacts infrastructure.
+.PARAMETER IncludeEstateFixture
+Additionally checks estate comparison using two synthetic servers. The default
+installation/development contract check uses exactly one server.
 #>
+[CmdletBinding()]
+param([switch] $IncludeEstateFixture)
+
 $ErrorActionPreference = 'Stop'
 $schemaFiles = Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '../schemas') -Filter '*.json' -File -Recurse
 foreach ($file in $schemaFiles) {
@@ -28,14 +34,6 @@ $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/dmv/rowsets.
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/perf/windows-counters.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/windows-perf-counters.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../queries/sql-agent/query-catalog.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/sql-agent-query-catalog.schema.json') -ErrorAction Stop
 $null = Test-Json -LiteralPath (Join-Path $PSScriptRoot '../config/evidence-requirements.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/evidence-requirements.schema.json') -ErrorAction Stop
-# Packaging/closure policy is source-only; the extracted customer bundle omits it.
-$packagingContract = Join-Path $PSScriptRoot '../config/packaging/customer-package.json'
-if (Test-Path -LiteralPath $packagingContract) {
-    if (-not (Test-Json -LiteralPath $packagingContract `
-            -SchemaFile (Join-Path $PSScriptRoot '../schemas/packaging/customer-package.schema.json') -ErrorAction Stop)) {
-        throw 'Customer package contract does not match its schema.'
-    }
-}
 $ids = @($rules.Rules | ForEach-Object RuleId)
 if ($ids.Count -ne (@($ids | Sort-Object -Unique)).Count) {
     throw 'Rule IDs must be unique.'
@@ -48,10 +46,13 @@ $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "ssas-healthcheck-contra
 try {
     $modulePath = Join-Path $PSScriptRoot '../src/SSAS.HealthCheck/SSAS.HealthCheck.psd1'
     Import-Module $modulePath -Force
-    & (Join-Path $PSScriptRoot 'New-SyntheticEvidence.ps1') -OutputRoot $tempRoot | Out-Null
+    & (Join-Path $PSScriptRoot 'New-SyntheticEvidence.ps1') -OutputRoot $tempRoot -SingleServer:(-not $IncludeEstateFixture) | Out-Null
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'package.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/raw/package.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'manifest.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/manifest/evidence-manifest.schema.json') -ErrorAction Stop
-    $null = Invoke-SsasHealthBaseline -PackageRoot $tempRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+    $assessment = Invoke-SsasHealthBaseline -PackageRoot $tempRoot -RulesPath (Join-Path $PSScriptRoot '../config/rules/baseline.json')
+    if ($assessment.Status -ne 'Succeeded' -or $assessment.Completeness -ne 'Complete') {
+        throw 'The synthetic contract assessment did not succeed with complete evidence.'
+    }
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/canonical-evidence.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/canonical-evidence.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/completeness.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/completeness.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/triage.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/triage.schema.json') -ErrorAction Stop
@@ -59,19 +60,25 @@ try {
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/findings.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/findings.schema.json') -ErrorAction Stop
     $null = Test-Json -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/recommendations.json') -SchemaFile (Join-Path $PSScriptRoot '../schemas/canonical/recommendations.schema.json') -ErrorAction Stop
     $comparisonPath = Join-Path $tempRoot 'reports/estate-comparison.json'
-    $null = Test-Json -LiteralPath $comparisonPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/estate-comparison.schema.json') -ErrorAction Stop
-    $comparison = Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json
-    if (@($comparison.Profiles | Where-Object {
-                $_.ModelInventoryStatus -ne 'Partial' -or
-                $null -ne $_.HostMetrics.MemoryBytes -or
-                $_.ModelMetrics.ModelCount -ne 1
-            }).Count -gt 0) {
-        throw 'Synthetic model rowsets must be projected, while missing host values remain unknown.'
+    if ($IncludeEstateFixture) {
+        $null = Test-Json -LiteralPath $comparisonPath -SchemaFile (Join-Path $PSScriptRoot '../schemas/reports/estate-comparison.schema.json') -ErrorAction Stop
+        $comparison = Get-Content -LiteralPath $comparisonPath -Raw | ConvertFrom-Json
+        if (@($comparison.Profiles | Where-Object {
+                    $_.ModelInventoryStatus -ne 'Partial' -or
+                    $null -ne $_.HostMetrics.MemoryBytes -or
+                    $_.ModelMetrics.ModelCount -ne 1
+                }).Count -gt 0) {
+            throw 'Synthetic model rowsets must be projected, while missing host values remain unknown.'
+        }
+        $memorySummary = $comparison.MetricSummaries | Where-Object Metric -eq 'MemoryBytes'
+        if ($memorySummary.ObservedCount -ne 0 -or $memorySummary.MissingCount -ne $comparison.ServerCount -or
+            $null -ne $memorySummary.Minimum -or $null -ne $memorySummary.Median -or $null -ne $memorySummary.Maximum) {
+            throw 'Unavailable synthetic memory values must have null statistics and be counted as missing.'
+        }
     }
-    $memorySummary = $comparison.MetricSummaries | Where-Object Metric -eq 'MemoryBytes'
-    if ($memorySummary.ObservedCount -ne 0 -or $memorySummary.MissingCount -ne $comparison.ServerCount -or
-        $null -ne $memorySummary.Minimum -or $null -ne $memorySummary.Median -or $null -ne $memorySummary.Maximum) {
-        throw 'Unavailable synthetic memory values must have null statistics and be counted as missing.'
+    elseif ($assessment.Reports.EstateComparison.Status -ne 'NotApplicable' -or
+        (Test-Path -LiteralPath $comparisonPath)) {
+        throw 'A one-server assessment must not claim or publish an estate comparison.'
     }
     $findings = Get-Content -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/findings.json') -Raw | ConvertFrom-Json
     $recommendations = Get-Content -LiteralPath (Join-Path $tempRoot 'normalized/1.0.0/recommendations.json') -Raw | ConvertFrom-Json

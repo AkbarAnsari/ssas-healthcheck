@@ -34,6 +34,12 @@ function Get-SsasHealthSSASDmvEvidence {
     .PARAMETER Credential
     Optional in-memory PSCredential passed to Invoke-ASCmd. Credentials are never serialized.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Get-SsasHealthSSASDmvEvidence -Server localhost -ServerId SYN-01 -InstanceId SYN-01\TABULAR -RunId pilot-001 -OutputRoot .\EvidencePack -WhatIf
     #>
@@ -54,8 +60,23 @@ function Get-SsasHealthSSASDmvEvidence {
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
         [string] $OutputRoot,
-        [System.Management.Automation.PSCredential] $Credential
+        [System.Management.Automation.PSCredential] $Credential,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.SsasDmv'
+        Name = 'SSAS DMV collection'
+        Placement = 'ServerCollection'
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+        TargetParameters = @{ SsasInstance = 'Server' }
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     $queryCatalogPath = Join-Path $PSScriptRoot '../../../queries/dmv/rowsets.json'
@@ -103,6 +124,7 @@ function Get-SsasHealthSSASDmvEvidence {
 </Discover>
 '@
     try {
+        $discovery = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasDmv.DiscoverRowsets' -Name 'Discover supported rowsets'
         $discoveryResponse = Invoke-ASCmd @invokeParameters -Query $discoverXmla
         if ($discoveryResponse -isnot [string]) {
             $discoveryResponse = @($discoveryResponse) -join [Environment]::NewLine
@@ -110,6 +132,7 @@ function Get-SsasHealthSSASDmvEvidence {
         $discoveredRows = @(ConvertFrom-SsasHealthXmlRow -Xml ([string]$discoveryResponse))
     }
     catch {
+        Write-SsasHealthExecutionFailure -Operation $discovery -ErrorRecord $_
         $exceptionType = $_.Exception.GetType().FullName
         $errorRecord = [System.Management.Automation.ErrorRecord]::new(
             [System.InvalidOperationException]::new("SSAS rowset discovery failed ($exceptionType)."),
@@ -129,16 +152,23 @@ function Get-SsasHealthSSASDmvEvidence {
             $null = $supported.Add($schemaName)
         }
     }
+    Write-SsasHealthExecutionProgress -Operation $discovery -Completed $supported.Count -Total $supported.Count -Unit Rowsets -Force
+    Complete-SsasHealthExecutionOperation -Operation $discovery -Status Succeeded
 
     $results = [System.Collections.Generic.List[object]]::new()
+    $processedRowsets = 0
     $catalogNames = @()
     # Catalog names are query selectors kept in memory; evidence paths and provenance use only opaque aliases.
     $catalogAliases = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $catalogIds = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($catalog.Rowsets)) {
         $rowset = [string]$entry.Rowset
+        Write-SsasHealthExecutionProgress -Operation $operation -Completed $processedRowsets -Total @($catalog.Rowsets).Count -Unit Rowsets
+        $processedRowsets++
         $privacyRowset = Get-SsasHealthAllowedDmvField -Rowset $rowset -Allowlists $privacy.Allowlists
         if (@($privacyRowset.AllowedFields).Count -eq 0) {
+            Register-SsasHealthExecutionSkippedOperation -TrackingScope $operation -OperationCode 'Collect.SsasDmv.Rowset' `
+                -Name "Collect rowset $rowset" -StatusReasonCode ExcludedByPrivacyPolicy -Mandatory ([bool]$entry.Required)
             $results.Add([pscustomobject]@{
                     Rowset = $rowset
                     CatalogId = $null
@@ -157,6 +187,8 @@ function Get-SsasHealthSSASDmvEvidence {
             continue
         }
         if (-not $supported.Contains($rowset)) {
+            Register-SsasHealthExecutionSkippedOperation -TrackingScope $operation -OperationCode 'Collect.SsasDmv.Rowset' `
+                -Name "Collect rowset $rowset" -Status NotApplicable -StatusReasonCode RowsetNotAdvertised -Mandatory ([bool]$entry.Required)
             $results.Add([pscustomobject]@{
                     Rowset = $rowset
                     CatalogId = $null
@@ -175,6 +207,8 @@ function Get-SsasHealthSSASDmvEvidence {
             $rowset -eq 'DISCOVER_CALC_DEPENDENCY'
         $targets = if ($isCatalogScoped) { @($catalogNames) } else { @('') }
         if ($isCatalogScoped -and $targets.Count -eq 0) {
+            Register-SsasHealthExecutionSkippedOperation -TrackingScope $operation -OperationCode 'Collect.SsasDmv.Rowset' `
+                -Name "Collect rowset $rowset" -Status NotApplicable -StatusReasonCode NoCatalogsReturned -Mandatory ([bool]$entry.Required)
             $results.Add([pscustomobject]@{
                     Rowset = $rowset
                     CatalogId = $null
@@ -198,6 +232,11 @@ function Get-SsasHealthSSASDmvEvidence {
                 })
             $query += " WHERE PropertyName IN ($($propertyNames -join ', '))"
         }
+        $rowsetStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SsasDmv.Rowset' `
+            -Name "Collect rowset $rowset" -Mandatory ([bool]$entry.Required)
+        $rowsetSucceeded = 0
+        $rowsetFailed = 0
+        $rowsetError = $null
         foreach ($targetCatalog in $targets) {
             $catalogName = if (-not [string]::IsNullOrWhiteSpace([string]$targetCatalog)) { [string]$targetCatalog } else { $null }
             $catalogId = if ($catalogName) { [string]$catalogIds[$catalogName] } else { $null }
@@ -273,9 +312,12 @@ function Get-SsasHealthSSASDmvEvidence {
                         ErrorMessage = $null
                         SourceCommandId = "DMV-$rowset-v1"
                     })
+                $rowsetSucceeded++
             }
             catch {
                 $exceptionType = $_.Exception.GetType().FullName
+                $rowsetFailed++
+                $rowsetError = $_
                 $results.Add([pscustomobject]@{
                         Rowset = $rowset
                         CatalogId = $catalogId
@@ -299,7 +341,14 @@ function Get-SsasHealthSSASDmvEvidence {
                     ))
             }
         }
+        if ($rowsetFailed -gt 0 -and $rowsetSucceeded -eq 0) {
+            Complete-SsasHealthExecutionOperation -Operation $rowsetStep -ErrorRecord $rowsetError
+        }
+        else {
+            Complete-SsasHealthExecutionOperation -Operation $rowsetStep -Status $(if ($rowsetFailed -gt 0) { 'Partial' } else { 'Succeeded' })
+        }
     }
+    Write-SsasHealthExecutionProgress -Operation $operation -Completed $processedRowsets -Total @($catalog.Rowsets).Count -Unit Rowsets -Force
 
     $failedCount = @($results | Where-Object Status -eq 'Failed').Count
     $requiredFailure = @($results | Where-Object { $_.Required -and $_.Status -ne 'Succeeded' }).Count -gt 0

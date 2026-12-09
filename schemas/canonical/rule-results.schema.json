@@ -1,41 +1,51 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/rule-results.schema.json",
-  "title": "Declarative rule evaluation results",
   "type": "object",
   "required": ["RuleResultSchemaVersion", "RunId", "Results"],
+  "additionalProperties": false,
   "properties": {
-    "RuleResultSchemaVersion": { "const": "1.1.0" },
+    "RuleResultSchemaVersion": { "enum": ["1.3.0", "2.0.0"] },
     "RunId": { "type": "string", "minLength": 1 },
     "Results": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["ServerId", "InstanceId", "RuleId", "Title", "Severity", "Passed", "Operator", "Expected", "Observed", "EvidenceIds", "EvidenceAssociation", "ReasonCode", "FindingDescription", "RecommendationText"],
+        "required": ["ServerId", "InstanceId", "RuleId", "Title", "Severity", "RuleClass", "HardTrigger", "Hypothesis", "EvidenceGap", "Passed", "Category", "Applicability", "AssessmentStatus", "Operator", "Expected", "Observed", "EvidenceIds", "EvidenceAssociation", "ReasonCode", "FindingDescription", "Impact", "RecommendationText", "ValidationMethod"],
+        "additionalProperties": false,
         "properties": {
           "ServerId": { "type": "string", "pattern": ".*\\S.*" },
           "InstanceId": { "type": "string", "pattern": ".*\\S.*" },
           "RuleId": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]{2,63}$" },
           "Title": { "type": "string", "minLength": 1 },
           "Severity": { "enum": ["Informational", "Low", "Medium", "High", "Critical"] },
-          "Passed": { "type": "boolean" },
-          "Operator": { "enum": ["EvidenceKindPresent", "EvidenceCountAtLeast"] },
-          "Expected": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "integer", "minimum": 0 }] },
-          "Observed": {
-            "oneOf": [
-              { "type": "array", "items": { "type": "string" } },
-              { "type": "integer", "minimum": 0 }
-            ]
-          },
+          "RuleClass": { "enum": ["Documented", "CustomerSla", "EstateRelative", "EvidenceQuality"] },
+          "HardTrigger": { "type": "boolean" },
+          "Hypothesis": { "type": "boolean" },
+          "EvidenceGap": { "enum": ["None", "Optional", "Required"] },
+          "Passed": { "type": ["boolean", "null"] },
+          "Category": { "enum": ["EvidenceQuality", "Configuration", "Model", "Processing", "Performance", "OperationalRisk", "EstateComparison"] },
+          "Entity": { "type": ["string", "null"] },
+          "Field": { "type": ["string", "null"] },
+          "DenominatorField": { "type": ["string", "null"] },
+          "Filter": { "type": ["object", "null"] },
+          "Aggregate": { "type": ["string", "null"] },
+          "Platforms": { "type": ["array", "null"], "items": { "type": "string" } },
+          "RequiredEntity": { "type": ["string", "null"] },
+          "MinimumPeers": { "type": ["integer", "null"], "minimum": 2 },
+          "Applicability": { "enum": ["Applicable", "NotApplicable"] },
+          "AssessmentStatus": { "enum": ["Evaluated", "MissingEvidence", "NotApplicable"] },
+          "Operator": { "type": "string" },
+          "Expected": {},
+          "Observed": {},
           "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
           "EvidenceAssociation": { "enum": ["VerifiedSameServerEvidence", "ServerBoundMissingEvidence"] },
-          "ReasonCode": { "enum": ["RuleSatisfied", "RuleNotSatisfied"] },
+          "ReasonCode": { "enum": ["RuleSatisfied", "RuleNotSatisfied", "RuleEvidenceMissing", "RuleNotApplicable", "PeerGroupInsufficient"] },
           "FindingDescription": { "type": ["string", "null"], "minLength": 1 },
-          "RecommendationText": { "type": ["string", "null"], "minLength": 1 }
-        },
-        "additionalProperties": false
+          "Impact": { "type": "string", "minLength": 1 },
+          "RecommendationText": { "type": ["string", "null"], "minLength": 1 },
+          "ValidationMethod": { "type": "string", "minLength": 1 }
+        }
       }
     }
-  },
-  "additionalProperties": false
+  }
 }

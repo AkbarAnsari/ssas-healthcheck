@@ -13,12 +13,21 @@ function Read-SsasHealthEvidenceRequirementCatalog {
     $catalog = Read-SsasHealthJson -Path (Join-Path $PSScriptRoot '../../../queries/dmv/rowsets.json')
     Assert-SsasHealthDmvQueryCatalog -Catalog $catalog
     $allowedRowsets = @($catalog.Rowsets | ForEach-Object { [string]$_.Rowset })
-    $allowedFiles = @('host/host-config.json', 'host/storage-config.json', 'azure/vm-inventory.json', 'azure/monitor-metrics.json')
+    $allowedFiles = @(
+        'host/host-config.json', 'host/storage-config.json',
+        'azure/vm-inventory.json', 'azure/monitor-metrics.json',
+        'azure/disks.json', 'azure/network.json', 'azure/extensions.json'
+    )
     foreach ($capability in @($requirements.Capabilities)) {
         if (-not $seen.Add([string]$capability.Id)) {
             throw [System.IO.InvalidDataException]::new("Duplicate evidence capability '$($capability.Id)'.")
         }
-        foreach ($source in @($capability.Sources)) {
+        $optionalSources = if ($null -ne $capability.OptionalSources) { @($capability.OptionalSources) } else { @() }
+        $sources = @($capability.Sources) + $optionalSources
+        if (@($sources | Sort-Object -Unique).Count -ne $sources.Count) {
+            throw [System.IO.InvalidDataException]::new("Evidence capability '$($capability.Id)' contains duplicate required or optional sources.")
+        }
+        foreach ($source in $sources) {
             if (($capability.SourceType -eq 'Rowset' -and [string]$source -notin $allowedRowsets) -or
                 ($capability.SourceType -eq 'File' -and [string]$source -notin $allowedFiles)) {
                 throw [System.IO.InvalidDataException]::new("Unsupported evidence source in capability '$($capability.Id)'.")
@@ -26,10 +35,14 @@ function Read-SsasHealthEvidenceRequirementCatalog {
         }
     }
     $minimum = @(
-        @{ Id = 'ssas/dmv'; Platforms = @('OnPremises', 'AzureVM'); SourceType = 'Rowset'; Sources = @('DBSCHEMA_CATALOGS', 'DISCOVER_PROPERTIES') },
-        @{ Id = 'ssas/model'; Platforms = @('OnPremises', 'AzureVM'); SourceType = 'Rowset'; Sources = @('TMSCHEMA_MODEL', 'TMSCHEMA_TABLES', 'TMSCHEMA_PARTITIONS') },
+        @{ Id = 'ssas/dmv'; Platforms = @('OnPremises', 'AzureVM', 'AzureAnalysisServices'); SourceType = 'Rowset'; Sources = @('DBSCHEMA_CATALOGS', 'DISCOVER_PROPERTIES') },
+        @{ Id = 'ssas/model'; Platforms = @('OnPremises', 'AzureVM', 'AzureAnalysisServices'); SourceType = 'Rowset'; Sources = @('TMSCHEMA_MODEL', 'TMSCHEMA_TABLES', 'TMSCHEMA_PARTITIONS') },
         @{ Id = 'host'; Platforms = @('OnPremises', 'AzureVM'); SourceType = 'File'; Sources = @('host/host-config.json', 'host/storage-config.json') },
-        @{ Id = 'azure'; Platforms = @('AzureVM'); SourceType = 'File'; Sources = @('azure/vm-inventory.json', 'azure/monitor-metrics.json') }
+        @{
+            Id = 'azure'; Platforms = @('AzureVM'); SourceType = 'File'
+            Sources = @('azure/vm-inventory.json', 'azure/monitor-metrics.json')
+            OptionalSources = @('azure/disks.json', 'azure/network.json', 'azure/extensions.json')
+        }
     )
     foreach ($required in $minimum) {
         $capability = @($requirements.Capabilities | Where-Object Id -eq $required.Id)
@@ -45,6 +58,10 @@ function Read-SsasHealthEvidenceRequirementCatalog {
         elseif ($capability[0].Operator -ne 'All' -or
             @($required.Sources | Where-Object { $_ -notin @($capability[0].Sources) }).Count -gt 0) {
             throw [System.IO.InvalidDataException]::new("Required capability '$($required.Id)' cannot be weakened.")
+        }
+        if ($required.OptionalSources -and
+            @($required.OptionalSources | Where-Object { $_ -notin @($capability[0].OptionalSources) }).Count -gt 0) {
+            throw [System.IO.InvalidDataException]::new("Required optional sources for capability '$($required.Id)' cannot be removed.")
         }
     }
     $requirements
@@ -66,7 +83,8 @@ function Get-SsasHealthCapabilityResult {
         [AllowEmptyCollection()]
         [object[]] $Artifacts,
         [Parameter(Mandatory)]
-        [object] $Requirements
+        [object] $Requirements,
+        [string] $PackageRoot
     )
 
     foreach ($capability in @($Requirements.Capabilities)) {
@@ -92,18 +110,52 @@ function Get-SsasHealthCapabilityResult {
                 EvidenceIds = @($matching | Where-Object Status -eq 'Succeeded' | ForEach-Object EvidenceId)
             }
         }
+        $optionalSources = if ($null -ne $capability.OptionalSources) { @($capability.OptionalSources) } else { @() }
+        $optionalSourceResults = foreach ($source in $optionalSources) {
+            $matching = @($Artifacts | Where-Object {
+                    $relative = [string]$_.RelativePath
+                    $relative -match ('^runs/[^/]+/[^/]+/' + [regex]::Escape([string]$source) + '$')
+                })
+            [pscustomobject]@{
+                Source = [string]$source
+                Present = $matching.Count -gt 0
+                Succeeded = $matching.Count -gt 0 -and
+                    @($matching | Where-Object { [string]$_.Status -ne 'Succeeded' }).Count -eq 0
+                EvidenceIds = @($matching | Where-Object Status -eq 'Succeeded' | ForEach-Object EvidenceId)
+            }
+        }
+        $allSourceResults = @($sourceResults) + @($optionalSourceResults)
         $successful = @($sourceResults | Where-Object Succeeded).Count
-        $failedPresent = @($sourceResults | Where-Object { $_.Present -and -not $_.Succeeded }).Count -gt 0
+        $failedPresent = @($allSourceResults | Where-Object { $_.Present -and -not $_.Succeeded }).Count -gt 0
         $complete = -not $failedPresent -and $(if ($capability.Operator -eq 'All') {
                 $successful -eq $sourceResults.Count
             } else {
                 $successful -gt 0
             })
-        [pscustomobject]@{
+        $status = if ($complete) { 'Complete' } else { 'Incomplete' }
+        $evidenceIds = @($allSourceResults | ForEach-Object EvidenceIds | Sort-Object -Unique)
+        $capabilityResult = [ordered]@{
             Id = [string]$capability.Id
-            Status = if ($complete) { 'Complete' } else { 'Incomplete' }
-            EvidenceIds = @($sourceResults | ForEach-Object EvidenceIds | Sort-Object -Unique)
+            Status = $status
+            EvidenceIds = $evidenceIds
         }
+        if ([string]$capability.Id -ceq 'ssas/model' -and -not [string]::IsNullOrWhiteSpace($PackageRoot)) {
+            $modelAssessment = Get-SsasHealthModelCapabilityAssessment `
+                -PackageRoot $PackageRoot -Server $Server -Artifacts $Artifacts
+            if ([string]$modelAssessment.Status -in @('NotApplicable', 'Incomplete')) {
+                $capabilityResult.Status = [string]$modelAssessment.Status
+                $capabilityResult.EvidenceIds = @($evidenceIds + @($modelAssessment.EvidenceIds) | Sort-Object -Unique)
+            }
+            if ($null -ne $modelAssessment.ServerMode) {
+                $capabilityResult.ServerMode = [string]$modelAssessment.ServerMode
+            }
+            $capabilityResult.CompatibilityLevels = @($modelAssessment.CompatibilityLevels)
+            if ($modelAssessment.ReasonCode) {
+                $capabilityResult.ReasonCode = [string]$modelAssessment.ReasonCode
+                $capabilityResult.Reason = [string]$modelAssessment.Reason
+            }
+        }
+        [pscustomobject]$capabilityResult
     }
 }
 
@@ -117,13 +169,15 @@ function Get-SsasHealthRuleObservedKind {
         [AllowEmptyCollection()]
         [object[]] $Artifacts,
         [Parameter(Mandatory)]
-        [object] $Requirements
+        [object] $Requirements,
+        [string] $PackageRoot
     )
 
     $capabilityIds = @($Requirements.Capabilities | ForEach-Object Id)
     $kinds = @($Artifacts | Where-Object { $_.Status -eq 'Succeeded' -and $_.Kind -notin $capabilityIds } |
             ForEach-Object Kind)
-    $kinds += @(Get-SsasHealthCapabilityResult -Server $Server -Artifacts $Artifacts -Requirements $Requirements |
+    $kinds += @(Get-SsasHealthCapabilityResult -Server $Server -Artifacts $Artifacts `
+            -Requirements $Requirements -PackageRoot $PackageRoot |
             Where-Object Status -eq 'Complete' | ForEach-Object Id)
     @($kinds | Sort-Object -Unique)
 }
@@ -200,6 +254,9 @@ function Get-SsasHealthArtifactSourceStatus {
         [string] $RelativePath,
         [Parameter(Mandatory)]
         [string] $RunId,
+        [Parameter(Mandatory)]
+        [ValidateSet('Direct', 'OfflineExport')]
+        [string] $CollectionMode,
         [AllowEmptyString()]
         [string] $ServerId,
         [AllowEmptyString()]
@@ -217,7 +274,18 @@ function Get-SsasHealthArtifactSourceStatus {
     $localPath = $RelativePath.Substring("runs/$RunId/$ServerId/".Length)
     $status = 'Partial'
     $collectorName = $null
-    if ($localPath -match '^ssas/dmv/(?:catalog-[0-9]{4,6}/)?([^/]+)\.xml$') {
+    if ($localPath -match '^deepdive/dmv-snapshots-[0-9a-f]{32}\.json$') {
+        $source = Read-SsasHealthSourceStatusDocument -Path $path -SchemaName 'ssas-dmv-snapshots.schema.json' `
+            -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
+        if ($CollectionMode -cne $source.CollectionMode -or
+            (Get-Item -LiteralPath $path -ErrorAction Stop).Length -gt $source.MaximumOutputBytes) {
+            throw [System.IO.InvalidDataException]::new('DMV snapshot collection mode or byte limit does not match the package artifact.')
+        }
+        Assert-SsasHealthDmvSnapshotEvidence -Evidence $source -RelativePath $RelativePath `
+            -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
+        return [string]$source.Status
+    }
+    elseif ($localPath -match '^ssas/dmv/(?:catalog-[0-9]{4,6}/)?([^/]+)\.xml$') {
         $rowset = $Matches[1]
         $collectorName = 'SSASDmv'
         $statusPath = Join-Path $serverRoot 'ssas/dmv/collector-status.json'
@@ -302,6 +370,12 @@ function Get-SsasHealthArtifactSourceStatus {
         if ($status -eq 'Succeeded' -and @($source.Volumes).Count -eq 0) {
             $status = 'Partial'
         }
+    }
+    elseif ($localPath -eq 'ssas/config/config-summary.json') {
+        $collectorName = 'SSASConfig'
+        $source = Read-SsasHealthSourceStatusDocument -Path $path -SchemaName 'ssas-config-evidence.schema.json' `
+            -RunId $RunId -ServerId $ServerId -InstanceId $InstanceId
+        $status = [string]$source.Status
     }
     else {
         $schema = Get-SsasHealthRawEvidenceSchemaPath -RelativePath $RelativePath

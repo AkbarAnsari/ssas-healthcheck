@@ -24,6 +24,6 @@ body:
     id: powershell
     attributes:
       label: PowerShell version
-      placeholder: 7.2+
+      placeholder: 7.6 LTS (minimum 7.4)
     validations:
       required: true

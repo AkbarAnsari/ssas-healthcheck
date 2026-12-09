@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ssas-healthcheck.invalid/schemas/canonical/canonical-entities-v2.schema.json",
+  "title": "Canonical analytical evidence entities version 2",
+  "type": "object",
+  "required": ["SchemaVersion", "RunId", "GeneratedAtUtc", "Server", "Platform", "Instance", "DatabaseEntitySet", "Model", "Configuration", "Processing", "SessionEntitySet", "CommandEntitySet", "LockAndWait", "PerformanceSample", "AzureMetric", "XEvent", "SqlAgentExecution", "Finding", "Recommendation"],
+  "additionalProperties": false,
+  "properties": {
+    "SchemaVersion": { "const": "2.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "GeneratedAtUtc": { "type": "string", "format": "date-time", "pattern": "(Z|\\+00:00)$" },
+    "Server": { "$ref": "#/$defs/collection" },
+    "Platform": { "$ref": "#/$defs/collection" },
+    "Instance": { "$ref": "#/$defs/collection" },
+    "DatabaseEntitySet": { "$ref": "#/$defs/collection" },
+    "Model": { "$ref": "#/$defs/collection" },
+    "Configuration": { "$ref": "#/$defs/collection" },
+    "Processing": { "$ref": "#/$defs/collection" },
+    "SessionEntitySet": { "$ref": "#/$defs/collection" },
+    "CommandEntitySet": { "$ref": "#/$defs/collection" },
+    "LockAndWait": { "$ref": "#/$defs/collection" },
+    "PerformanceSample": { "$ref": "#/$defs/collection" },
+    "AzureMetric": { "$ref": "#/$defs/collection" },
+    "XEvent": { "$ref": "#/$defs/collection" },
+    "SqlAgentExecution": { "$ref": "#/$defs/collection" },
+    "Finding": { "$ref": "#/$defs/collection" },
+    "Recommendation": { "$ref": "#/$defs/collection" }
+  },
+  "$defs": {
+    "collection": { "type": "array", "items": { "$ref": "#/$defs/entity" } },
+    "entity": {
+      "type": "object",
+      "required": ["EntityId", "EntityType", "RunId", "ServerId", "InstanceId", "EvidenceIds", "SourceIdentity", "CollectionStatus", "ObservedAtUtc", "Provenance", "Attributes"],
+      "additionalProperties": false,
+      "properties": {
+        "EntityId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "EntityType": { "enum": ["Server", "Platform", "Instance", "Database", "Model", "Configuration", "Processing", "Session", "Command", "LockAndWait", "PerformanceSample", "AzureMetric", "XEvent", "SqlAgentExecution", "Finding", "Recommendation"] },
+        "RunId": { "type": "string", "minLength": 1 },
+        "ServerId": { "type": ["string", "null"] },
+        "InstanceId": { "type": ["string", "null"] },
+        "EvidenceIds": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^ev-[0-9a-f]{20}$" } },
+        "SourceIdentity": { "type": "object", "required": ["RelativePath", "CollectorName", "CollectionMode"], "additionalProperties": false, "properties": {
+          "RelativePath": { "type": "string", "minLength": 1 },
+          "CollectorName": { "type": ["string", "null"] },
+          "CollectionMode": { "enum": ["Direct", "OfflineExport"] }
+        } },
+        "CollectionStatus": { "enum": ["Succeeded", "Partial", "Failed", "NotApplicable", "Excluded"] },
+        "ObservedAtUtc": { "type": ["string", "null"], "format": "date-time" },
+        "Provenance": { "type": "object", "required": ["SourceSha256", "SchemaVersion", "TimestampStatus", "PrivacyPolicyVersion"], "additionalProperties": false, "properties": {
+          "SourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "SchemaVersion": { "type": "string", "minLength": 1 },
+          "TimestampStatus": { "type": "string", "minLength": 1 },
+          "PrivacyPolicyVersion": { "type": "string", "minLength": 1 }
+        } },
+        "Attributes": { "type": ["array", "boolean", "integer", "null", "number", "object", "string"] }
+      }
+    }
+  }
+}

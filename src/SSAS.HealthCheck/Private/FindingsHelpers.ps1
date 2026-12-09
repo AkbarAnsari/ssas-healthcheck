@@ -1,3 +1,23 @@
+function Get-SsasHealthRuleImpactText {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object] $Rule)
+
+    if ($Rule.ContainsKey('Impact')) {
+        return [string]$Rule.Impact
+    }
+    'Operational impact is not established by this coverage finding; review the cited evidence.'
+}
+
+function Get-SsasHealthRuleValidationMethodText {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object] $Rule)
+
+    if ($Rule.ContainsKey('ValidationMethod')) {
+        return [string]$Rule.ValidationMethod
+    }
+    'Confirm the rule condition using its cited same-server evidence and approved read-only collection status.'
+}
+
 function Get-SsasHealthAdvisoryIdentifier {
     # Hash run/server/rule identity into a stable advisory reference, not a remediation command.
     [CmdletBinding()]
@@ -77,8 +97,8 @@ function New-SsasHealthAssessmentAdvisory {
         -RuleResultsPath $ruleResultsFullPath `
         -VerifiedCanonical $verified
     if ([string]$ruleResults.RunId -cne [string]$canonical.RunId -or
-        [string]$ruleDocument.SchemaVersion -cne '1.0.0' -or
-        [string]$ruleResults.RuleResultSchemaVersion -cne '1.1.0') {
+        [string]$ruleDocument.SchemaVersion -cnotin @('1.2.0', '2.0.0') -or
+        [string]$ruleResults.RuleResultSchemaVersion -cnotin @('1.3.0', '2.0.0')) {
         throw [System.IO.InvalidDataException]::new('Findings inputs do not share the verified RunId or supported schema versions.')
     }
 
@@ -113,6 +133,13 @@ function New-SsasHealthAssessmentAdvisory {
         if (-not $resultPairs.Add($pairKey) -or
             [string]$result.Title -cne [string]$rule.Title -or
             [string]$result.Severity -cne [string]$rule.Severity -or
+            [string]$result.RuleClass -cne [string]$rule.RuleClass -or
+            [string]$result.Category -cne $(if ($rule.Category) { [string]$rule.Category } else { 'EvidenceQuality' }) -or
+            [string]$result.Impact -cne (Get-SsasHealthRuleImpactText -Rule $rule) -or
+            [string]$result.ValidationMethod -cne (Get-SsasHealthRuleValidationMethodText -Rule $rule) -or
+            [bool]$result.HardTrigger -ne [bool]$rule.HardTrigger -or
+            [bool]$result.Hypothesis -ne [bool]$rule.Hypothesis -or
+            [string]$result.EvidenceGap -cne [string]$rule.EvidenceGap -or
             [string]$result.Operator -cne [string]$rule.Operator -or
             [string]$result.Expected -cne [string]$rule.Value) {
             throw [System.IO.InvalidDataException]::new("Rule result conflicts with its catalog entry or is duplicated: $pairKey")
@@ -128,31 +155,36 @@ function New-SsasHealthAssessmentAdvisory {
             throw [System.IO.InvalidDataException]::new("Rule result contains duplicate or fabricated EvidenceIds: $pairKey")
         }
         $expectedEvidenceIds = @($serverEvidence | ForEach-Object EvidenceId | Sort-Object -Unique)
-        if (Compare-Object -ReferenceObject $expectedEvidenceIds -DifferenceObject $resultEvidenceIds) {
+        if ($rule.Operator -in @('EvidenceKindPresent', 'EvidenceCountAtLeast') -and
+            (Compare-Object -ReferenceObject $expectedEvidenceIds -DifferenceObject $resultEvidenceIds)) {
             throw [System.IO.InvalidDataException]::new("Rule result EvidenceIds do not match its server evidence: $pairKey")
         }
 
-        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $server -Artifacts $allServerEvidence -Requirements $requirements)
+        $observedKinds = @(Get-SsasHealthRuleObservedKind -Server $server -Artifacts $allServerEvidence `
+                -Requirements $requirements -PackageRoot $verified.PackageRoot)
         $observedCount = $serverEvidence.Count
         $observedMismatch = $false
         if ([string]$rule.Operator -eq 'EvidenceKindPresent') {
-            $resultObservedKinds = @($result.Observed | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+            $resultObservedKinds = @($result.Observed | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
             $observedMismatch = [bool](Compare-Object -ReferenceObject $observedKinds -DifferenceObject $resultObservedKinds)
         }
-        else {
+        elseif ([string]$rule.Operator -eq 'EvidenceCountAtLeast') {
             $observedMismatch = [int]$result.Observed -ne $observedCount
         }
         $recomputedPassed = switch ([string]$rule.Operator) {
             'EvidenceKindPresent' { [string]$rule.Value -in $observedKinds }
             'EvidenceCountAtLeast' { $observedCount -ge [int]$rule.Value }
-            default { throw [System.IO.InvalidDataException]::new("Unsupported rule operator '$($rule.Operator)'.") }
+            default { $result.Passed }
         }
-        if ([bool]$result.Passed -ne [bool]$recomputedPassed -or
-            [string]$result.ReasonCode -cne $(if ($recomputedPassed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }) -or
+        $expectedReason = if ($null -eq $recomputedPassed) {
+            if ($result.AssessmentStatus -eq 'NotApplicable') { 'RuleNotApplicable' } else { 'RuleEvidenceMissing' }
+        } elseif ($recomputedPassed) { 'RuleSatisfied' } else { 'RuleNotSatisfied' }
+        if (($null -ne $result.Passed -and [bool]$result.Passed -ne [bool]$recomputedPassed) -or
+            [string]$result.ReasonCode -cne $expectedReason -or
             $observedMismatch) {
             throw [System.IO.InvalidDataException]::new("Rule result does not match verified server evidence: $pairKey")
         }
-        if ($recomputedPassed) {
+        if ($recomputedPassed -or $result.AssessmentStatus -eq 'NotApplicable') {
             continue
         }
 
@@ -171,6 +203,8 @@ function New-SsasHealthAssessmentAdvisory {
         else {
             'Have a qualified reviewer validate the cited evidence and collection context before considering remediation.'
         }
+        $impact = Get-SsasHealthRuleImpactText -Rule $rule
+        $validationMethod = Get-SsasHealthRuleValidationMethodText -Rule $rule
         $finding = [ordered]@{
             FindingId = $findingId
             ServerId = [string]$result.ServerId
@@ -178,20 +212,34 @@ function New-SsasHealthAssessmentAdvisory {
             RuleId = [string]$result.RuleId
             Title = [string]$rule.Title
             Description = $description
+            Impact = $impact
+            Owner = 'Unassigned'
+            ValidationMethod = $validationMethod
             Severity = [string]$rule.Severity
+            Category = if ($rule.Category) { [string]$rule.Category } else { 'EvidenceQuality' }
+            Source = if ($rule.SourceReference) { [string]$rule.SourceReference } else { 'Evidence and reviewed rule catalog' }
+            AffectedModel = $null
+            ObservedValue = $result.Observed
+            ExpectedValue = $result.Expected
+            Explanation = $description
+            Recommendation = $recommendationText
             Confidence = 'Low'
+            Applicability = [string]$result.AssessmentStatus
             Status = 'ReviewRequired'
             EvidenceIds = $resultEvidenceIds
         }
         $findings.Add($finding)
         $recommendations.Add([ordered]@{
                 RecommendationId = $recommendationId
+                Recommendation = $recommendationText
                 FindingId = $findingId
                 ServerId = [string]$result.ServerId
                 InstanceId = [string]$server.InstanceId
                 RuleId = [string]$result.RuleId
                 Priority = [string]$priorityBySeverity[[string]$rule.Severity]
                 Text = $recommendationText
+                Owner = 'Unassigned'
+                ValidationMethod = $validationMethod
                 ReviewStatus = 'HumanReviewRequired'
                 EvidenceIds = $resultEvidenceIds
             })
@@ -202,12 +250,12 @@ function New-SsasHealthAssessmentAdvisory {
         throw [System.IO.InvalidDataException]::new('Rule result set does not include exactly one result per inventory server and rule.')
     }
     $findingDocument = [ordered]@{
-        FindingSchemaVersion = '1.1.0'
+        FindingSchemaVersion = '2.0.0'
         RunId = [string]$canonical.RunId
         Findings = @($findings.ToArray())
     }
     $recommendationDocument = [ordered]@{
-        RecommendationSchemaVersion = '1.1.0'
+        RecommendationSchemaVersion = '2.0.0'
         RunId = [string]$canonical.RunId
         Recommendations = @($recommendations.ToArray())
     }

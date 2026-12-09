@@ -5,16 +5,16 @@
   "type": "object",
   "required": ["QueryLibraryVersion", "Queries"],
   "properties": {
-    "QueryLibraryVersion": { "const": "1.0.0" },
+    "QueryLibraryVersion": { "const": "1.1.0" },
     "Queries": {
       "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
+      "minItems": 5,
+      "maxItems": 5,
       "items": {
         "type": "object",
         "required": ["QueryId", "Required"],
         "properties": {
-          "QueryId": { "enum": ["jobs", "schedules", "latest-history"] },
+          "QueryId": { "enum": ["jobs", "steps", "schedules", "latest-history", "history"] },
           "Required": { "type": "boolean" }
         },
         "additionalProperties": false

@@ -111,11 +111,27 @@ function ConvertTo-SsasHealthModelInventory {
         else {
             $null
         }
+        $compatibilityLevel = $null
+        $compatibilityValue = if ($modelRow) {
+            Get-SsasHealthModelRowField -Row $modelRow -Name 'CompatibilityLevel'
+        }
+        if ($null -ne $compatibilityValue -and -not [string]::IsNullOrWhiteSpace([string]$compatibilityValue)) {
+            $parsedCompatibilityLevel = 0
+            if (-not [int]::TryParse(
+                    [string]$compatibilityValue,
+                    [System.Globalization.NumberStyles]::None,
+                    [System.Globalization.CultureInfo]::InvariantCulture,
+                    [ref]$parsedCompatibilityLevel
+                ) -or $parsedCompatibilityLevel -lt 0) {
+                throw [System.IO.InvalidDataException]::new('TMSCHEMA_MODEL contains an invalid compatibility level.')
+            }
+            $compatibilityLevel = $parsedCompatibilityLevel
+        }
         $models.Add([ordered]@{
             ModelId = $modelId
             ServerId = [string]$group.ServerId
             ModelName = $modelName
-            CompatibilityLevel = $null
+            CompatibilityLevel = $compatibilityLevel
             ModelMode = $modelMode
             EvidenceIds = $sourceEvidenceIds
         })

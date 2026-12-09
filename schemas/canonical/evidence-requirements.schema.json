@@ -18,13 +18,18 @@
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
-            "items": { "enum": ["OnPremises", "AzureVM"] }
+            "items": { "enum": ["OnPremises", "AzureVM", "AzureAnalysisServices"] }
           },
           "Operator": { "enum": ["All", "Any"] },
           "SourceType": { "enum": ["Rowset", "File"] },
           "Sources": {
             "type": "array",
             "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "OptionalSources": {
+            "type": "array",
             "uniqueItems": true,
             "items": { "type": "string", "minLength": 1 }
           }

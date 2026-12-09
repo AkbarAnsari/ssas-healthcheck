@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "RunId", "GeneratedAtUtc", "ClockSkewSeconds", "Servers", "Questions"],
+  "additionalProperties": false,
+  "properties": {
+    "ReportSchemaVersion": { "const": "1.0.0" },
+    "RunId": { "type": "string", "minLength": 1 },
+    "GeneratedAtUtc": { "type": "string", "format": "date-time" },
+    "ClockSkewSeconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
+    "Servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ServerId", "InstanceId", "WindowStartUtc", "WindowEndUtc", "ProcessingOperations", "ActiveSessions", "ActiveCommands", "WaitsAndLocks", "ResourceSummary", "Overlaps", "EvidenceGaps", "LikelyBottleneck", "AdditionalCollection"],
+        "additionalProperties": false,
+        "properties": {
+          "ServerId": { "type": "string" },
+          "InstanceId": { "type": "string" },
+          "WindowStartUtc": { "type": ["string", "null"], "format": "date-time" },
+          "WindowEndUtc": { "type": ["string", "null"], "format": "date-time" },
+          "ProcessingOperations": { "type": "array" },
+          "ActiveSessions": { "type": "array" },
+          "ActiveCommands": { "type": "array" },
+          "WaitsAndLocks": { "type": "array" },
+          "ResourceSummary": { "type": "object" },
+          "Overlaps": { "type": "array", "items": {
+            "type": "object", "required": ["Type", "Confidence", "CausalConclusion", "StartUtc", "EndUtc", "EvidenceIds", "Uncertainty"], "additionalProperties": false,
+            "properties": {
+              "Type": { "enum": ["ProcessingProcessing", "ProcessingQuery", "ProcessingWait", "ProcessingResource"] },
+              "Confidence": { "enum": ["High", "Medium", "Low"] },
+              "CausalConclusion": { "type": "string" },
+              "StartUtc": { "type": "string", "format": "date-time" },
+              "EndUtc": { "type": "string", "format": "date-time" },
+              "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+              "Uncertainty": { "type": "array", "items": { "type": "string" } }
+            }
+          }},
+          "EvidenceGaps": { "type": "array", "items": { "type": "string" } },
+          "LikelyBottleneck": { "type": "object", "required": ["Classification", "Confidence", "Explanation", "EvidenceIds"], "additionalProperties": false, "properties": {
+            "Classification": { "enum": ["CPU", "Memory", "DiskLatency", "LockWait", "ProcessingContention", "InsufficientEvidence", "NoneObserved"] },
+            "Confidence": { "enum": ["High", "Medium", "Low"] },
+            "Explanation": { "type": "string" },
+            "EvidenceIds": { "type": "array", "items": { "type": "string" } }
+          }},
+          "AdditionalCollection": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "Questions": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["Question", "Answer", "EvidenceIds", "Confidence"], "additionalProperties": false,
+        "properties": {
+          "Question": { "type": "string" }, "Answer": { "type": "string" },
+          "EvidenceIds": { "type": "array", "items": { "type": "string" } },
+          "Confidence": { "enum": ["High", "Medium", "Low"] }
+        }
+      }
+    }
+  }
+}

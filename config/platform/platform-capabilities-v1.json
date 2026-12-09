@@ -1,0 +1,47 @@
+{
+  "SchemaVersion": "1.0.0",
+  "Platforms": [
+    {
+      "Platform": "OnPremises",
+      "Capabilities": {
+        "XmlaConnectivity": "Supported",
+        "DmvAccess": "Supported",
+        "ModelMetadata": "Supported",
+        "WindowsHost": "Supported",
+        "LocalConfiguration": "Supported",
+        "SqlAgentHistory": "Supported",
+        "PerformanceCounters": "Supported",
+        "AzureResourceMetadata": "NotApplicable",
+        "AzureMonitorMetrics": "NotApplicable"
+      }
+    },
+    {
+      "Platform": "AzureVM",
+      "Capabilities": {
+        "XmlaConnectivity": "Supported",
+        "DmvAccess": "Supported",
+        "ModelMetadata": "Supported",
+        "WindowsHost": "Supported",
+        "LocalConfiguration": "Supported",
+        "SqlAgentHistory": "Supported",
+        "PerformanceCounters": "Supported",
+        "AzureResourceMetadata": "Supported",
+        "AzureMonitorMetrics": "Supported"
+      }
+    },
+    {
+      "Platform": "AzureAnalysisServices",
+      "Capabilities": {
+        "XmlaConnectivity": "NotVerified",
+        "DmvAccess": "NotVerified",
+        "ModelMetadata": "NotVerified",
+        "WindowsHost": "NotApplicable",
+        "LocalConfiguration": "NotApplicable",
+        "SqlAgentHistory": "NotApplicable",
+        "PerformanceCounters": "NotApplicable",
+        "AzureResourceMetadata": "NotVerified",
+        "AzureMonitorMetrics": "NotVerified"
+      }
+    }
+  ]
+}

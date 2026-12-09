@@ -5,11 +5,14 @@
   "type": "object",
   "required": ["SchemaVersion", "RunId", "ServerId", "InstanceId", "CollectionMode", "CapturedAtUtc", "Status", "Counters", "Samples"],
   "properties": {
-    "SchemaVersion": { "const": "1.1.0" },
+    "SchemaVersion": { "enum": ["1.1.0", "1.2.0"] },
     "RunId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "ServerId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
     "InstanceId": { "type": "string", "minLength": 1 },
     "CollectionMode": { "const": "Direct" },
+    "Profile": { "type": "string" },
+    "RequestedDurationSeconds": { "type": "integer", "minimum": 2, "maximum": 3600 },
+    "SampleIntervalSeconds": { "type": "integer", "minimum": 1, "maximum": 60 },
     "CapturedAtUtc": { "type": "string", "format": "date-time" },
     "Status": { "enum": ["Succeeded", "Partial", "Failed"] },
     "Counters": {
@@ -56,7 +59,7 @@
             ]
           },
           "TimestampUtc": { "type": "string", "format": "date-time" },
-          "SampleWindowSeconds": { "type": "number", "exclusiveMinimum": 0 },
+          "SampleWindowSeconds": { "type": ["number", "null"], "exclusiveMinimum": 0 },
           "InstanceName": { "const": null },
           "Value": { "type": "number", "minimum": 0 },
           "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
@@ -65,5 +68,11 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": { "properties": { "SchemaVersion": { "const": "1.2.0" } } },
+      "then": { "required": ["Profile", "RequestedDurationSeconds", "SampleIntervalSeconds"] }
+    }
+  ],
   "additionalProperties": false
 }

@@ -27,6 +27,12 @@ function Get-SsasHealthSqlServerXEventEvidence {
 
     .PARAMETER CancellationToken
     Optional token observed during the capture wait.
+
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the evidence package that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
     #>
     [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
     param(
@@ -49,8 +55,24 @@ function Get-SsasHealthSqlServerXEventEvidence {
         [switch] $ApproveXEventCapture,
         [ValidateRange(1, 300)]
         [int] $DurationSeconds = 30,
-        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None
+        [System.Threading.CancellationToken] $CancellationToken = [System.Threading.CancellationToken]::None,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Collect.SqlXEvents'
+        Name = 'SQL Server XEvents capture'
+        Placement = 'ServerCollection'
+        Mandatory = $false
+        ServerIdParameter = 'ServerId'
+        InstanceIdParameter = 'InstanceId'
+        RunIdParameter = 'RunId'
+        EvidenceRootParameter = 'OutputRoot'
+        TargetParameters = @{ SqlInstance = 'SqlServerInstance' }
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $InstanceId = ConvertTo-SsasHealthOpaqueInstanceId -InstanceId $InstanceId
     if ([string]$SqlServerInstance -match '[\r\n]') {
@@ -143,13 +165,20 @@ IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'$sessionName')
     $startedAtUtc = $null
     $endedAtUtc = $null
     $parsedCapture = $null
+    $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SqlXEvents.CreateSession' -Name 'Create and start owned session'
     try {
         $null = Invoke-Sqlcmd @invokeParameters -Query $createSessionQuery
         $created = $true
         $null = Invoke-Sqlcmd @invokeParameters -Query $startSessionQuery
         $started = $true
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SqlXEvents.Capture' -Name 'Capture events'
         $startedAtUtc = [DateTime]::UtcNow.ToString('o')
+        Write-SsasHealthExecutionProgress -Operation $activeStep -Completed 0 -Total $DurationSeconds -Unit Seconds -Force
         Wait-SsasHealthXEventCaptureDuration -DurationSeconds $DurationSeconds -CancellationToken $CancellationToken
+        Write-SsasHealthExecutionProgress -Operation $activeStep -Completed $DurationSeconds -Total $DurationSeconds -Unit Seconds -Force
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SqlXEvents.ReadTarget' -Name 'Read and parse ring buffer'
 
         $targetRows = @(Invoke-Sqlcmd @invokeParameters -Query $readTargetQuery)
         if ($targetRows.Count -ne 1 -or
@@ -158,12 +187,16 @@ IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'$sessionName')
             throw [System.IO.InvalidDataException]::new('SQL Server XEvents ring-buffer target was missing or ambiguous.')
         }
         $parsedCapture = ConvertFrom-SsasHealthSqlXEventTarget -TargetData ([string]$targetRows[0].TargetData)
+        Complete-SsasHealthExecutionOperation -Operation $activeStep -Status Succeeded
+        $activeStep = $null
     }
     catch {
         $operationError = $_
+        Write-SsasHealthExecutionFailure -Operation $activeStep -ErrorRecord $_
     }
     finally {
         if ($created) {
+            $cleanupStep = Enter-SsasHealthExecutionOperation -TrackingScope $operation -OperationCode 'Collect.SqlXEvents.Cleanup' -Name 'Stop and drop owned session'
             if ($started) {
                 try {
                     $null = Invoke-Sqlcmd @invokeParameters -Query $stopSessionQuery
@@ -180,6 +213,13 @@ IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'$sessionName')
             }
             if ($null -eq $dropError) {
                 $endedAtUtc = [DateTime]::UtcNow.ToString('o')
+            }
+            $cleanupFailure = if ($null -ne $dropError) { $dropError } else { $stopError }
+            if ($null -ne $cleanupFailure) {
+                Write-SsasHealthExecutionFailure -Operation $cleanupStep -ErrorRecord $cleanupFailure
+            }
+            else {
+                Complete-SsasHealthExecutionOperation -Operation $cleanupStep -Status Succeeded
             }
         }
     }

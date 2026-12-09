@@ -22,6 +22,12 @@ function Import-SsasHealthOfflineEvidenceArchive {
     .PARAMETER QuarantineRoot
     Existing or new directory used to isolate extracted packages.
 
+    .PARAMETER OperationalOutputRoot
+    Optional access-controlled directory outside the quarantine that receives execution tracking.
+
+    .PARAMETER TrackingScope
+    Execution scope supplied by a parent operation; omit when invoking the command directly.
+
     .EXAMPLE
     Import-SsasHealthOfflineEvidenceArchive -ArchivePath .\EvidencePack.zip -QuarantineRoot .\quarantine -WhatIf
     #>
@@ -32,8 +38,19 @@ function Import-SsasHealthOfflineEvidenceArchive {
         [string] $ArchivePath,
         [Parameter(Mandatory)]
         [ValidateNotNullOrEmpty()]
-        [string] $QuarantineRoot
+        [string] $QuarantineRoot,
+        [string] $OperationalOutputRoot,
+        [object] $TrackingScope
     )
+
+    $tracked = Invoke-SsasHealthTrackedCommand -Command $MyInvocation.MyCommand -BoundParameters $PSBoundParameters -Specification @{
+        OperationCode = 'Package.ImportArchive'
+        Name = 'Extract and verify archive'
+        Placement = 'PackageImport'
+        EvidenceRootParameter = 'QuarantineRoot'
+    }
+    if ($tracked.Handled) { return $tracked.Output }
+    $operation = Get-SsasHealthExecutionSelf -Scope $TrackingScope -Command $MyInvocation.MyCommand
 
     $maxArchiveBytes = 1GB
     $maxEntryBytes = 256MB
@@ -187,7 +204,10 @@ function Import-SsasHealthOfflineEvidenceArchive {
             }
             $null = New-Item -ItemType Directory -Path $packageRoot -ErrorAction Stop
             $copiedBytes = [long]0
+            $extractedEntries = 0
             foreach ($record in $entries) {
+                Write-SsasHealthExecutionProgress -Operation $operation -Completed $extractedEntries -Total $entries.Count -Unit Entries
+                $extractedEntries++
                 $targetPath = Join-Path $packageRoot ($record.RelativePath.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
                 if ($record.IsDirectory) {
                     $null = New-Item -ItemType Directory -Path $targetPath -Force -ErrorAction Stop
@@ -229,6 +249,7 @@ function Import-SsasHealthOfflineEvidenceArchive {
                     $inputStream.Dispose()
                 }
             }
+            Write-SsasHealthExecutionProgress -Operation $operation -Completed $extractedEntries -Total $entries.Count -Unit Entries -Force
         }
         finally {
             $zip.Dispose()
@@ -265,7 +286,8 @@ function Import-SsasHealthOfflineEvidenceArchive {
     }
 
     try {
-        $verification = Import-SsasHealthOfflineEvidence -PackageRoot $packageRoot
+        $nested = if ($operation) { @{ TrackingScope = $operation } } else { @{} }
+        $verification = Import-SsasHealthOfflineEvidence -PackageRoot $packageRoot @nested
         $status = [ordered]@{
             SchemaVersion = '1.0.0'
             Status = 'Verified'

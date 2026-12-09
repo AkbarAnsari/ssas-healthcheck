@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["SchemaVersion", "WorkflowId", "WorkflowName", "WorkflowVersion", "Description", "Parameters", "Activities", "Dependencies", "ExecutionPolicy", "TimeoutPolicy", "RetryPolicy", "FailurePolicy", "RequiredCapabilities"],
+  "additionalProperties": false,
+  "properties": {
+    "SchemaVersion": { "const": "2.0.0" },
+    "WorkflowId": { "$ref": "#/$defs/id" },
+    "WorkflowName": { "$ref": "#/$defs/id" },
+    "WorkflowVersion": { "$ref": "#/$defs/version" },
+    "Description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+    "Parameters": { "type": "object" },
+    "Dependencies": { "type": "array", "items": { "$ref": "#/$defs/id" }, "uniqueItems": true },
+    "ExecutionPolicy": {
+      "type": "object", "additionalProperties": false, "required": ["Mode", "MaxParallelism"],
+      "properties": { "Mode": { "const": "Sequential" }, "MaxParallelism": { "const": 1 } }
+    },
+    "TimeoutPolicy": {
+      "type": "object", "additionalProperties": false, "required": ["DefaultSeconds", "OnTimeout"],
+      "properties": {
+        "DefaultSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "OnTimeout": { "enum": ["Fail", "CooperativeStop"] }
+      }
+    },
+    "RetryPolicy": {
+      "type": "object", "additionalProperties": false, "required": ["MaxAttempts", "BackoffSeconds", "RetryOn"],
+      "properties": {
+        "MaxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "BackoffSeconds": { "type": "integer", "minimum": 0, "maximum": 3600 },
+        "RetryOn": { "type": "array", "maxItems": 1, "items": { "const": "Transient" } }
+      }
+    },
+    "FailurePolicy": {
+      "type": "object", "additionalProperties": false, "required": ["Mode"],
+      "properties": { "Mode": { "enum": ["Stop", "ContinueIndependent"] } }
+    },
+    "RequiredCapabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+    "Activities": {
+      "type": "array", "minItems": 1, "maxItems": 128,
+      "items": {
+        "type": "object", "required": ["Id", "Uses", "DependsOn", "DependencyMode", "Parameters", "Mandatory"], "additionalProperties": false,
+        "properties": {
+          "Id": { "$ref": "#/$defs/id" },
+          "Uses": { "$ref": "#/$defs/id" },
+          "DependsOn": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+          "DependencyMode": { "enum": ["AllSucceeded", "AllTerminal"] },
+          "Parameters": { "type": "object" },
+          "RequiredCapabilities": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+          "Mandatory": { "type": "boolean" },
+          "TimeoutSeconds": { "type": "integer", "minimum": 1, "maximum": 86400 },
+          "MaxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" }
+  }
+}

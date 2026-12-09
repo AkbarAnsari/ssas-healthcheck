@@ -1,0 +1,57 @@
+{
+  "SchemaVersion": "2.0.0",
+  "Activities": [
+    {
+      "ActivityType": "Activity.AssessEstate",
+      "ActivityVersion": "1.0.0",
+      "InputSchema": "EstateBaselineInput",
+      "OutputSchema": "BaselineResult",
+      "RequiredCapabilities": ["FileSystem", "WorkflowEngine"],
+      "RequiredPermissions": ["ReadEvidence"],
+      "Timeout": 1800,
+      "RetryClassification": "Never",
+      "Idempotency": "ResumeSkipOnly",
+      "ResourceOwnership": "OwnedFiles",
+      "CleanupRequired": true
+    },
+    {
+      "ActivityType": "Activity.AssessOffline",
+      "ActivityVersion": "1.0.0",
+      "InputSchema": "OfflineBaselineInput",
+      "OutputSchema": "BaselineResult",
+      "RequiredCapabilities": ["FileSystem", "WorkflowEngine"],
+      "RequiredPermissions": ["ReadEvidence"],
+      "Timeout": 1800,
+      "RetryClassification": "TransientOnly",
+      "Idempotency": "Idempotent",
+      "ResourceOwnership": "OwnedFiles",
+      "CleanupRequired": false
+    },
+    {
+      "ActivityType": "Activity.WaitForPath",
+      "ActivityVersion": "1.0.0",
+      "InputSchema": "WaitForPathInput",
+      "OutputSchema": "PathResult",
+      "RequiredCapabilities": ["FileSystem"],
+      "RequiredPermissions": ["ReadFilesystem"],
+      "Timeout": 60,
+      "RetryClassification": "TransientOnly",
+      "Idempotency": "Idempotent",
+      "ResourceOwnership": "None",
+      "CleanupRequired": false
+    },
+    {
+      "ActivityType": "Activity.Delay",
+      "ActivityVersion": "1.0.0",
+      "InputSchema": "DelayInput",
+      "OutputSchema": "DelayResult",
+      "RequiredCapabilities": [],
+      "RequiredPermissions": [],
+      "Timeout": 300,
+      "RetryClassification": "Never",
+      "Idempotency": "Idempotent",
+      "ResourceOwnership": "None",
+      "CleanupRequired": false
+    }
+  ]
+}

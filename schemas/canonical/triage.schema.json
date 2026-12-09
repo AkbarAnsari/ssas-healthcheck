@@ -5,22 +5,30 @@
   "type": "object",
   "required": ["TriageSchemaVersion", "RunId", "Decisions"],
   "properties": {
-    "TriageSchemaVersion": { "const": "1.0.0" },
+    "TriageSchemaVersion": { "const": "1.3.0" },
     "RunId": { "type": "string", "minLength": 1 },
     "Decisions": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["ServerId", "InstanceId", "Status", "Score", "HardTriggers", "RuleIds", "EvidenceIds", "ReasonCodes", "Confidence", "Reviewer", "Override", "OverrideReason"],
+        "required": ["ServerId", "InstanceId", "Status", "AssessmentOutcome", "EvidenceComplete", "TechnicalRulesEvaluated", "AssessmentComplete", "Score", "HardTriggers", "RuleIds", "EvidenceIds", "ReasonCodes", "Confidence", "Reviewer", "Override", "OverrideReason"],
         "properties": {
           "ServerId": { "type": "string", "pattern": ".*\\S.*" },
           "InstanceId": { "type": "string", "pattern": ".*\\S.*" },
           "Status": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
-          "Score": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+          "AssessmentOutcome": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete"] },
+          "EvidenceComplete": { "type": "boolean" },
+          "TechnicalRulesEvaluated": { "type": "integer", "minimum": 0 },
+          "AssessmentComplete": { "type": "boolean" },
+          "Score": { "type": ["number", "null"], "minimum": 0, "multipleOf": 0.5 },
           "HardTriggers": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
           "RuleIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
           "EvidenceIds": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
-          "ReasonCodes": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+          "ReasonCodes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "enum": ["RuleSatisfied", "RuleNotSatisfied", "Tier1CriticalityModifierApplied", "NoTechnicalRulesEvaluated"] }
+          },
           "Confidence": { "enum": ["Low", "Medium", "High"] },
           "Reviewer": { "type": ["string", "null"] },
           "Override": { "type": ["string", "null"] },

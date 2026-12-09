@@ -1,0 +1,27 @@
+{
+  "SchemaVersion": "2.0.0",
+  "WorkflowId": "BaselineAssessment.Offline",
+  "WorkflowName": "BaselineAssessment.Offline",
+  "WorkflowVersion": "2.0.0",
+  "Description": "Assess a verified offline SSAS evidence package.",
+  "Parameters": {},
+  "Activities": [
+    {
+      "Id": "AssessOffline",
+      "Uses": "Activity.AssessOffline",
+      "DependsOn": [],
+      "DependencyMode": "AllSucceeded",
+      "Parameters": {},
+      "RequiredCapabilities": [],
+      "Mandatory": true,
+      "TimeoutSeconds": 1800,
+      "MaxAttempts": 2
+    }
+  ],
+  "Dependencies": [],
+  "ExecutionPolicy": { "Mode": "Sequential", "MaxParallelism": 1 },
+  "TimeoutPolicy": { "DefaultSeconds": 1800, "OnTimeout": "CooperativeStop" },
+  "RetryPolicy": { "MaxAttempts": 2, "BackoffSeconds": 0, "RetryOn": ["Transient"] },
+  "FailurePolicy": { "Mode": "Stop" }
+  ,"RequiredCapabilities": ["FileSystem", "WorkflowEngine"]
+}

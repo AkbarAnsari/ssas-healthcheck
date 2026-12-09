@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["QueryLibraryVersion", "Provider", "SamplingMode", "Counters"],
   "properties": {
-    "QueryLibraryVersion": { "const": "1.0.0" },
+    "QueryLibraryVersion": { "const": "1.1.0" },
     "Provider": { "const": "WindowsPerformanceCounter" },
     "SamplingMode": { "const": "OneSecondDelta" },
     "Counters": {
@@ -13,7 +13,7 @@
       "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["CounterId", "CounterPath", "Unit"],
+        "required": ["CounterId", "CounterPath", "Unit", "CounterGroup"],
         "properties": {
           "CounterId": {
             "enum": [
@@ -23,7 +23,19 @@
               "system-processor-queue",
               "physical-disk-read-latency",
               "physical-disk-write-latency",
-              "physical-disk-queue"
+              "physical-disk-queue",
+              "ssas-current-lock-waits",
+              "ssas-lock-waits-per-second",
+              "ssas-memory-usage-kb",
+              "ssas-quota-blocked",
+              "ssas-rows-read-per-second",
+              "ssas-current-processing-partitions",
+              "ssas-current-measure-group-queries",
+              "ssas-queries-answered-per-second",
+              "ssas-query-pool-busy-threads",
+              "ssas-query-pool-job-queue-length",
+              "ssas-system-errors-per-second",
+              "ssas-current-panic-mode"
             ]
           },
           "CounterPath": {
@@ -34,10 +46,45 @@
               "\\System\\Processor Queue Length",
               "\\PhysicalDisk(_Total)\\Avg. Disk sec/Read",
               "\\PhysicalDisk(_Total)\\Avg. Disk sec/Write",
-              "\\PhysicalDisk(_Total)\\Current Disk Queue Length"
+              "\\PhysicalDisk(_Total)\\Current Disk Queue Length",
+              "\\MSOLAP$*:Locks\\Current lock waits",
+              "\\MSOLAP$*:Locks\\Lock waits/sec",
+              "\\MSOLAP$*:Memory\\Memory Usage KB",
+              "\\MSOLAP$*:Memory\\Quota Blocked",
+              "\\MSOLAP$*:Processing\\Rows read/sec",
+              "\\MSOLAP$*:Processing Aggregations\\Current partitions",
+              "\\MSOLAP$*:Storage Engine Query\\Current measure group queries",
+              "\\MSOLAP$*:Storage Engine Query\\Queries answered/sec",
+              "\\MSOLAP$*:Threads\\Query pool busy threads",
+              "\\MSOLAP$*:Threads\\Query pool job queue length",
+              "\\MSOLAP$*:Reliability\\System errors/sec",
+              "\\MSOLAP$*:Reliability\\Current panic mode"
             ]
           },
-          "Unit": { "enum": ["Percent", "Megabytes", "PagesPerSecond", "Count", "Seconds"] }
+          "Unit": {
+            "enum": [
+              "Percent",
+              "Megabytes",
+              "PagesPerSecond",
+              "Count",
+              "Seconds",
+              "EventsPerSecond",
+              "Kilobytes",
+              "RowsPerSecond",
+              "QueriesPerSecond"
+            ]
+          },
+          "CounterGroup": {
+            "enum": [
+              "Windows",
+              "Locks",
+              "Memory",
+              "Processing",
+              "Storage Engine Query",
+              "Threads",
+              "Reliability"
+            ]
+          }
         },
         "additionalProperties": false
       }

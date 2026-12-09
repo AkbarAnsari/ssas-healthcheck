@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["ReportSchemaVersion", "RunId", "GeneratedAtUtc", "ExecutionStatus", "AssessmentStatus", "EvidenceCompleteness", "AssessmentCompleteness", "Counts", "ExecutiveFindings", "Caveats", "EvidenceIds", "Classification"],
+  "additionalProperties": false,
+  "properties": {
+    "ReportSchemaVersion": { "const": "2.0.0" },
+    "RunId": { "type": "string" },
+    "GeneratedAtUtc": { "type": "string", "format": "date-time" },
+    "ExecutionStatus": { "type": ["string", "null"] },
+    "AssessmentStatus": { "enum": ["Healthy", "Review", "DeepDive", "Incomplete", "Mixed"] },
+    "EvidenceCompleteness": { "enum": ["Complete", "Incomplete"] },
+    "AssessmentCompleteness": { "enum": ["Complete", "Incomplete", "Mixed"] },
+    "Counts": { "type": "object" },
+    "ExecutiveFindings": { "type": "array" },
+    "Caveats": { "type": "array", "items": { "type": "string" } },
+    "EvidenceIds": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "Classification": {
+      "type": "object", "required": ["ObservedData", "DerivedMeasurements", "RuleEvaluation", "DiagnosticInference", "Recommendations"], "additionalProperties": false,
+      "properties": {
+        "ObservedData": { "type": "boolean" }, "DerivedMeasurements": { "type": "boolean" },
+        "RuleEvaluation": { "type": "boolean" }, "DiagnosticInference": { "type": "boolean" }, "Recommendations": { "type": "boolean" }
+      }
+    }
+  }
+}
