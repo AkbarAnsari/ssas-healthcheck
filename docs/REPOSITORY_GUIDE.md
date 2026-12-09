@@ -54,7 +54,7 @@ production approval.
 | `activities`, `workflows` | Installed data-only activity catalog and workflow DAG definitions |
 | `config\privacy` | Versioned privacy policy and retained-field allowlists |
 | `config\platform` | Capability states, collector dependencies/permissions and platform decisions |
-| `config\evidence`, `evidence-requirements.json` | Evidence catalog and required-capability policy |
+| `config\evidence-requirements.json` | Required-evidence capabilities and platform-specific source requirements |
 | `config\perf`, `rules` | Sampling defaults, data-only rule catalog and approved canonical fields |
 | Inventory CSV templates | Synthetic placeholders for private connection inventories; never store real targets or secrets in Git |
 | `queries` | Fixed reviewed DMV, counter, SQL Agent and XEvent-reference catalogs |
@@ -77,6 +77,46 @@ phase reports and obsolete archive/audit tooling are removed, not prerequisites.
 
 Do not delete schemas or private module helpers because they are not exported
 commands: public operations load or reference them at runtime.
+
+## JSON definitions versus generated results
+
+The committed JSON files are definitions and test inputs, not saved customer
+responses. File extension alone is not a reason to delete them.
+
+| Location | Role | Keep in Git |
+|---|---|---|
+| `activities\catalog.json` | Installed activity types, permissions, retry/idempotency and ownership metadata | Yes; the workflow loader reads it |
+| `workflows\*.workflow.json` | Installed workflow graphs and execution policies | Yes; job creation selects these dynamically by workflow name |
+| `config\evidence-requirements.json` | Which source evidence is required for each platform | Yes; completeness reads it |
+| `config\perf\*.json` | Sampling profiles | Yes; performance collectors read them |
+| `config\platform\*.json` | Platform capabilities and collector compatibility | Yes; platform resolution reads them |
+| `config\privacy\*.json` | Data-minimization policy and retained-field allowlists | Yes; collection and import depend on them, including policy-to-file references |
+| `config\rules\*.json` | Shipped rules and approved canonical fields | Yes; assessment reads them |
+| `dependencies.lock.json` | Runtime and dependency verification pins | Yes; dependency checks read it |
+| `queries\dmv`, `perf`, `sql-agent` JSON | Fixed reviewed collection catalogs | Yes; collectors read them |
+| `queries\xevents\ssas-event-file-template.json` | Non-deployable reference candidate, not an enabled capture profile | Yes; its schema and safety tests preserve the fail-closed boundary |
+| `schemas\**\*.schema.json` | Validation contracts for inputs, configuration and outputs | Yes; these describe data shapes, not captured data |
+| `tests\golden-evidence\missing-azure.expected.json` | Synthetic expected result for a regression test | Yes; this is a fixture, not customer evidence |
+
+For example, `schemas\workflows\workflow.schema.json` validates version-2
+workflow definitions; `workflow-v1.schema.json` supports the loader's explicit
+legacy path. Both are required. The canonical `entities.schema.json` catalog is
+used by contract tests; it is not the same document as the version-2 generated
+entity-set schema. Assessment-log and journal-event schemas are also retained
+for their producer/consumer contracts and tests, even where validation is not
+performed at every append.
+
+Generated JSON belongs outside the source checkout or under ignored `out`.
+Examples include evidence `package.json`/`manifest.json`, collector outcomes,
+`normalized` data, report JSON, `job.json`, `request.json`, execution snapshots
+and validation results. They may be required to use or recover an assessment,
+so do not delete them indiscriminately; retain them under the agreed customer
+data policy and never check them in. Ignored `.vscode\settings.json` is local
+editor configuration, not part of delivery.
+
+The unconsumed historical collector-inventory JSON has been removed. The
+runtime collector compatibility registry remains under `config\platform`;
+deleting that registry would break platform decisions.
 
 ## Customer runtime verification
 

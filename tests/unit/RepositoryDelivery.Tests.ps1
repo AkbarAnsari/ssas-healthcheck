@@ -93,6 +93,21 @@ Describe 'Customer source repository' {
         }
     }
 
+    It 'connects each runtime configuration JSON to installed code or another configuration file' {
+        $code = @(foreach ($directory in @('src', 'tools')) {
+            Get-ChildItem -LiteralPath (Join-Path $script:repositoryRoot $directory) -File -Recurse |
+                Where-Object Extension -in @('.ps1', '.psm1', '.psd1') |
+                ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }
+        }) -join "`n"
+        $configurationFiles = @(Get-ChildItem -LiteralPath (Join-Path $script:repositoryRoot 'config') -Filter '*.json' -File -Recurse)
+        foreach ($file in $configurationFiles) {
+            $otherConfiguration = @($configurationFiles | Where-Object FullName -ne $file.FullName |
+                ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join "`n"
+            ($code.Contains($file.Name) -or $otherConfiguration.Contains($file.Name)) |
+                Should -BeTrue -Because "$($file.Name) needs an installed consumer or policy reference, not documentation alone"
+        }
+    }
+
     It 'runs one synthetic server from source without collection or developer runtime dependencies' {
         $smokeScript = Join-Path $TestDrive 'smoke.ps1'
         @'
